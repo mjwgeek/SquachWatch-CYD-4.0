@@ -1867,6 +1867,66 @@ static void drawJunk(TFT_eSPI& t, uint8_t kind, int x, int y, int s, uint32_t no
             t.drawLine(x - P(0.62f), y - P(0.62f), x - P(0.30f), y - P(0.40f), vein);
             break;
         }
+#if defined(CYD40)
+        // Small flash board: retain all eight junk types, the original
+        // interactive eyeball above, and the same spawn/flight geometry.
+        // The other seven objects are decorative, so use fewer shading passes.
+        case 1: { // screaming face
+            t.fillCircle(x,y,s+1,BLACK);
+            t.fillCircle(x,y,s,0xFF4B);
+            for (int side=-1; side<=1; side+=2)
+                t.fillEllipse(x+side*P(0.40f),y-P(0.24f),P(0.22f)+1,P(0.30f)+1,BLACK);
+            t.fillEllipse(x,y+P(0.46f),P(0.42f)+1,P(0.34f)+1,BLACK);
+            break;
+        }
+        case 2: { // saucer
+            t.fillTriangle(x,y,x-P(0.62f),y+s,x+P(0.62f),y+s,blend(BG,0x7F96,80));
+            t.fillEllipse(x,y,s,P(0.34f)+1,0xADBA);
+            t.fillCircle(x,y-P(0.34f),P(0.44f)+1,0x2E9F);
+            t.fillCircle(x,y-P(0.30f),P(0.17f)+1,0x1B4A);
+            for(int k=-2;k<=2;++k) t.fillCircle(x+k*P(0.36f),y+P(0.16f),P(0.10f)+1,(k&1)?AMBER:PINK);
+            break;
+        }
+        case 3: { // CRT television
+            for(int side=-1;side<=1;side+=2)
+                t.drawLine(x,y-P(0.62f),x+side*P(0.86f),y-P(1.30f),WHITE);
+            t.fillRect(x-s,y-P(0.66f),2*s,P(1.40f)+1,0x8C54);
+            static const uint16_t bars[5]={PINK,AMBER,VAPOR_YELLOW,CYAN,GREEN};
+            for(int k=0;k<5;++k)
+                t.fillRect(x-P(0.82f)+k*P(0.27f),y-P(0.48f),P(0.25f)+1,s,bars[k]);
+            t.fillCircle(x+P(0.76f),y,P(0.13f)+1,BLACK);
+            break;
+        }
+        case 4: { // burger
+            t.fillEllipse(x,y-P(0.20f),s,P(0.66f)+1,0xF5AB);
+            t.fillRect(x-s,y-P(0.16f),2*s,P(0.17f)+1,0x3DEB);
+            t.fillRect(x-s,y,2*s,P(0.22f)+1,0xFE04);
+            t.fillRect(x-s,y+P(0.20f),2*s,P(0.28f)+1,0x79E2);
+            t.fillEllipse(x,y+P(0.54f),P(0.94f),P(0.30f)+1,0xE509);
+            break;
+        }
+        case 5: { // pizza
+            t.fillTriangle(x,y-s,x-P(0.92f),y+P(0.84f),x+P(0.92f),y+P(0.84f),0xDCC8);
+            t.fillTriangle(x,y-P(0.78f),x-P(0.66f),y+P(0.56f),x+P(0.66f),y+P(0.56f),0xFE8C);
+            for(int k=-1;k<=1;++k)
+                t.fillCircle(x+k*P(0.30f),y+(k?P(0.26f):-P(0.20f)),P(0.15f)+1,0xD1C5);
+            break;
+        }
+        case 6: { // toilet
+            t.fillRect(x-P(0.70f),y-s,P(1.40f)+1,P(0.82f)+1,0xE75E);
+            t.fillEllipse(x,y+P(0.14f),P(0.88f)+1,P(0.48f)+1,WHITE);
+            t.fillEllipse(x,y+P(0.14f),P(0.60f)+1,P(0.25f)+1,0x2CFB);
+            t.fillRect(x-P(0.30f),y+P(0.48f),P(0.60f)+1,P(0.40f)+1,0xDF3D);
+            break;
+        }
+        default: { // rubber duck
+            t.fillEllipse(x,y+P(0.30f),P(0.94f)+1,P(0.54f)+1,0xFE44);
+            t.fillCircle(x+P(0.42f),y-P(0.32f),P(0.48f)+1,0xFF0C);
+            t.fillCircle(x+P(0.58f),y-P(0.40f),P(0.08f)+1,BLACK);
+            t.fillTriangle(x+P(0.72f),y-P(0.24f),x+s,y-P(0.10f),x+P(0.72f),y+P(0.02f),0xF540);
+            break;
+        }
+#else
         case 1: {   // a face, mid-scream
             t.fillCircle(x, y, s + 1, BLACK);
             t.fillCircle(x, y, s, (uint16_t)0xFF4B);
@@ -2067,6 +2127,7 @@ static void drawJunk(TFT_eSPI& t, uint8_t kind, int x, int y, int s, uint32_t no
             t.fillCircle(x + P(0.26f), y - P(0.26f), P(0.11f) + 1, (uint16_t)0xFCF6);
             break;
         }
+#endif
     }
 }
 
