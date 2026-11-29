@@ -12,6 +12,7 @@ on:
 permissions:
   contents: write
   actions: write
+  pull-requests: read
 
 concurrency:
   group: hosyond-upstream-sync
@@ -31,8 +32,21 @@ jobs:
       - name: Merge upstream without discarding fork-specific changes
         id: sync
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # Do not redo a reviewed migration from old master while its staging
+          # PR is open. It may already be running on real hardware via test OTA.
+          pending="$(gh pr list --repo "$GITHUB_REPOSITORY" --base master --state open --limit 100 --json number,headRefName --jq '.[] | select(.headRefName | startswith("sync/cyd40-v")) | .number')"
+          if [ -n "$pending" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "deferred=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Upstream sync deferred: active CYD40 migration PR(s) #$(echo "$pending" | paste -sd, -). No merge or publication attempted."
+            echo "Upstream sync deferred until the active CYD40 migration PR is closed or merged." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "deferred=false" >> "$GITHUB_OUTPUT"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote add squachwatch-upstream https://github.com/skizzophrenic/SquachWatch-CYD.git
@@ -155,6 +169,7 @@ jobs:
           set -euo pipefail
           git push origin HEAD:refs/heads/master
       - name: Explicitly dispatch Pages publishing or retry an unpublished sync
+        if: steps.sync.outputs.deferred != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           CHANGED: ${{ steps.sync.outputs.changed }}
