@@ -1867,6 +1867,66 @@ static void drawJunk(TFT_eSPI& t, uint8_t kind, int x, int y, int s, uint32_t no
             t.drawLine(x - P(0.62f), y - P(0.62f), x - P(0.30f), y - P(0.40f), vein);
             break;
         }
+#if defined(CYD40)
+        // Small flash board: retain all eight junk types, the original
+        // interactive eyeball above, and the same spawn/flight geometry.
+        // The other seven objects are decorative, so use fewer shading passes.
+        case 1: { // screaming face
+            t.fillCircle(x,y,s+1,BLACK);
+            t.fillCircle(x,y,s,0xFF4B);
+            for (int side=-1; side<=1; side+=2)
+                t.fillEllipse(x+side*P(0.40f),y-P(0.24f),P(0.22f)+1,P(0.30f)+1,BLACK);
+            t.fillEllipse(x,y+P(0.46f),P(0.42f)+1,P(0.34f)+1,BLACK);
+            break;
+        }
+        case 2: { // saucer
+            t.fillTriangle(x,y,x-P(0.62f),y+s,x+P(0.62f),y+s,blend(BG,0x7F96,80));
+            t.fillEllipse(x,y,s,P(0.34f)+1,0xADBA);
+            t.fillCircle(x,y-P(0.34f),P(0.44f)+1,0x2E9F);
+            t.fillCircle(x,y-P(0.30f),P(0.17f)+1,0x1B4A);
+            for(int k=-2;k<=2;++k) t.fillCircle(x+k*P(0.36f),y+P(0.16f),P(0.10f)+1,(k&1)?AMBER:PINK);
+            break;
+        }
+        case 3: { // CRT television
+            for(int side=-1;side<=1;side+=2)
+                t.drawLine(x,y-P(0.62f),x+side*P(0.86f),y-P(1.30f),WHITE);
+            t.fillRect(x-s,y-P(0.66f),2*s,P(1.40f)+1,0x8C54);
+            static const uint16_t bars[5]={PINK,AMBER,VAPOR_YELLOW,CYAN,GREEN};
+            for(int k=0;k<5;++k)
+                t.fillRect(x-P(0.82f)+k*P(0.27f),y-P(0.48f),P(0.25f)+1,s,bars[k]);
+            t.fillCircle(x+P(0.76f),y,P(0.13f)+1,BLACK);
+            break;
+        }
+        case 4: { // burger
+            t.fillEllipse(x,y-P(0.20f),s,P(0.66f)+1,0xF5AB);
+            t.fillRect(x-s,y-P(0.16f),2*s,P(0.17f)+1,0x3DEB);
+            t.fillRect(x-s,y,2*s,P(0.22f)+1,0xFE04);
+            t.fillRect(x-s,y+P(0.20f),2*s,P(0.28f)+1,0x79E2);
+            t.fillEllipse(x,y+P(0.54f),P(0.94f),P(0.30f)+1,0xE509);
+            break;
+        }
+        case 5: { // pizza
+            t.fillTriangle(x,y-s,x-P(0.92f),y+P(0.84f),x+P(0.92f),y+P(0.84f),0xDCC8);
+            t.fillTriangle(x,y-P(0.78f),x-P(0.66f),y+P(0.56f),x+P(0.66f),y+P(0.56f),0xFE8C);
+            for(int k=-1;k<=1;++k)
+                t.fillCircle(x+k*P(0.30f),y+(k?P(0.26f):-P(0.20f)),P(0.15f)+1,0xD1C5);
+            break;
+        }
+        case 6: { // toilet
+            t.fillRect(x-P(0.70f),y-s,P(1.40f)+1,P(0.82f)+1,0xE75E);
+            t.fillEllipse(x,y+P(0.14f),P(0.88f)+1,P(0.48f)+1,WHITE);
+            t.fillEllipse(x,y+P(0.14f),P(0.60f)+1,P(0.25f)+1,0x2CFB);
+            t.fillRect(x-P(0.30f),y+P(0.48f),P(0.60f)+1,P(0.40f)+1,0xDF3D);
+            break;
+        }
+        default: { // rubber duck
+            t.fillEllipse(x,y+P(0.30f),P(0.94f)+1,P(0.54f)+1,0xFE44);
+            t.fillCircle(x+P(0.42f),y-P(0.32f),P(0.48f)+1,0xFF0C);
+            t.fillCircle(x+P(0.58f),y-P(0.40f),P(0.08f)+1,BLACK);
+            t.fillTriangle(x+P(0.72f),y-P(0.24f),x+s,y-P(0.10f),x+P(0.72f),y+P(0.02f),0xF540);
+            break;
+        }
+#else
         case 1: {   // a face, mid-scream
             t.fillCircle(x, y, s + 1, BLACK);
             t.fillCircle(x, y, s, (uint16_t)0xFF4B);
@@ -2067,6 +2127,7 @@ static void drawJunk(TFT_eSPI& t, uint8_t kind, int x, int y, int s, uint32_t no
             t.fillCircle(x + P(0.26f), y - P(0.26f), P(0.11f) + 1, (uint16_t)0xFCF6);
             break;
         }
+#endif
     }
 }
 
@@ -2267,6 +2328,10 @@ void drawStarfield(TFT_eSPI& t, uint32_t now, int yStart, int yEnd) {
         // different hue. Pushing toward magenta and raising the value puts
         // red on a level that quantisation keeps: (146,0,170), which reads
         // as purple against the (0,0,255) rings.
+#if defined(CYD40)
+        const uint16_t col = blend((i & 1) ? (uint16_t)0x001F : (uint16_t)0x901F, BG, (uint16_t)(d*150.0f));
+        const int lw = 1;
+#else
         float rr, gg, bb;
         if (i & 1) hsv2rgb(0.66f + drift, 1.0f, 1.00f - d * 0.62f, rr, gg, bb);
         else       hsv2rgb(0.80f + drift, 1.0f, 0.72f - d * 0.42f, rr, gg, bb);
@@ -2274,6 +2339,7 @@ void drawStarfield(TFT_eSPI& t, uint32_t now, int yStart, int yEnd) {
                                         (uint8_t)(gg * 255.0f),
                                         (uint8_t)(bb * 255.0f));
         const int lw = (int)(4.2f * (1.0f - d));
+#endif
         const float rot = spin;
 
         int px = cx + (int)(cosf(rot) * r);
@@ -2339,6 +2405,11 @@ void drawStarfield(TFT_eSPI& t, uint32_t now, int yStart, int yEnd) {
         const int   ox = (int)px_[i];
         const int   oy = (int)py_[i];
         if (oy - R < yStart || oy + R >= yEnd) continue;
+#if defined(CYD40)
+        const uint8_t* p = PAL[ppal[i]];
+        t.fillCircle(ox, oy, R, t.color565(p[0],p[1],p[2]));
+        t.fillCircle(ox-R/4, oy-R/4, max(1,R/2), t.color565(p[3],p[4],p[5]));
+#else
         const uint8_t* p = PAL[ppal[i]];
         for (int dy = -R; dy <= R; dy++) {
             const int hw = (int)sqrtf((float)(R * R - dy * dy));
@@ -2354,6 +2425,7 @@ void drawStarfield(TFT_eSPI& t, uint32_t now, int yStart, int yEnd) {
                 t.drawFastHLine(ox + hw - sw, oy + dy, sw, dark);
             }
         }
+#endif
     }
 
     // ---- junk ------------------------------------------------------------
@@ -7081,6 +7153,26 @@ static void snowIgloo(TFT_eSPI& t, int x, int gy, uint32_t now, uint16_t lit, ui
 // varying independently reads as a building with people in it.
 static void snowLodge(TFT_eSPI& t, int x, int ridgeY, uint32_t now,
                       float dawn, uint16_t haze) {
+#if defined(CYD40)
+    const uint16_t wood = blend((uint16_t)0x51C5,haze,60);
+    const uint16_t roof = blend((uint16_t)0xEF9F,haze,40);
+    t.fillRect(x-17,ridgeY-13,34,13,wood);
+    t.fillRect(x-12,ridgeY-22,24,9,wood);
+    t.fillRect(x-20,ridgeY-17,40,4,roof);
+    t.fillRect(x-15,ridgeY-26,30,4,roof);
+    static const int8_t wx[5]={-13,-3,7,-8,3}, wy[5]={-9,-9,-9,-20,-20};
+    for (int i=0;i<5;++i) {
+        const bool on=i<lodgeKnocks() || ((now/(6000U+i*1900U)+i)%4U)!=0;
+        t.fillRect(x+wx[i],ridgeY+wy[i],5,5,on ? blend((uint16_t)0xFDEB,wood,(uint16_t)(dawn*160.0f)) : (uint16_t)0x3123);
+    }
+    t.fillRect(x+12,ridgeY-8,5,8,0x3123);
+    t.fillRect(x-9,ridgeY-32,4,7,wood);
+    for (int i=0;i<3;++i) {
+        const int age=(now/250U+i*5U)%15U;
+        t.fillRect(x-7+age/2,ridgeY-34-age,2,2,blend(haze,WHITE,70));
+    }
+#else
+
     const uint16_t beam  = blend((uint16_t)0x51C5, haze, 60);
     const uint16_t beamD = blend((uint16_t)0x3123, haze, 60);
     const uint16_t roof  = blend((uint16_t)0xEF9F, haze, 40);
@@ -7160,6 +7252,7 @@ static void snowLodge(TFT_eSPI& t, int x, int ridgeY, uint32_t now,
         if (sy < 2) continue;
         t.fillRect(sx, sy, 2 + (int)ag, 2, blend(haze, WHITE, (uint16_t)(90 - ag * 18.0f)));
     }
+#endif
 }
 
 // A rider who has just lost it. Three beats: the tumble, where his gear
@@ -7227,6 +7320,22 @@ static void snowWreck(TFT_eSPI& t, int x, int y, uint32_t age, uint8_t kind, uin
 
 static void snowPine(TFT_eSPI& t, int x, int y, int h, bool snowy, uint16_t haze, uint16_t mix,
                      float bend = 0.0f, uint8_t load = 0) {
+#if defined(CYD40)
+    if (h < 8) return;
+    const uint16_t bark = blend((uint16_t)0x61E3, haze, mix);
+    const uint16_t green = blend((uint16_t)0x1BE2, haze, mix);
+    const uint16_t dark = blend((uint16_t)0x09E1, haze, mix);
+    const uint16_t snow = blend((uint16_t)0xEFBF, haze, mix);
+    t.fillRect(x - 2, y - h/5, 4, h/5, bark);
+    for (int i = 0; i < 3; ++i) {
+        const int by = y - h*(20 + i*24)/100;
+        const int hw = h*(30 - i*7)/100;
+        const int bx = x + (int)(bend * (i + 1));
+        t.fillTriangle(bx-hw,by,bx+hw,by,bx,by-h*37/100, i == 0 ? dark : green);
+        if (snowy && hw > 3) t.drawFastHLine(bx-hw/2,by-2,hw*(128+(int)load)/256,snow);
+    }
+#else
+
     if (h < 8) return;
     // Blue kept under 30 on every green: this panel quantises blue to
     // 0/85/170/255, so anything near 42 rounds UP and the tree lands on
@@ -7325,6 +7434,7 @@ static void snowPine(TFT_eSPI& t, int x, int y, int h, bool snowy, uint16_t haze
     t.fillRect(lx - 1, y - h - 2, 3, 5, lt);
     t.fillRect(lx - 1, y - h - 2, 1, 5, tip);
     if (load > 110) t.fillRect(lx - 1, y - h - 3, 3, 1, snow);
+#endif
 }
 
 static void snowSkier(TFT_eSPI& t, int x, int y, int8_t carve, uint8_t trick,
