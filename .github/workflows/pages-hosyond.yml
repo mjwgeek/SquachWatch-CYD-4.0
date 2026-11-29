@@ -22,14 +22,14 @@ jobs:
   build-and-publish:
     runs-on: ubuntu-latest
     env:
-      SQW_VERSION: 2.0.${{ github.run_number }}
+      SQW_VERSION: '2.0.17'
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a3b1442a47c73e0b2041fe6019e5fb363c59e674
+          ref: 3b0bc5b0ae68493fd2077801e417f6fbc82f5650
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -56,7 +56,9 @@ jobs:
                   parts[label.split(b'\0', 1)[0].decode()] = (offset, size)
               assert all(parts.get(k) == v for k, v in expected.items()), (env, parts)
               size = (root / 'firmware.bin').stat().st_size
-              assert 0 < size <= min(parts['app0'][1], parts['app1'][1]), (env, size)
+              limit = min(parts['app0'][1], parts['app1'][1])
+              print(f'{env}: image={size:,} bytes; slot={limit:,}; free={limit-size:,}', flush=True)
+              assert 0 < size <= limit, (env, size)
           PY
       - name: Checkout LCDWiki board-only firmware source
         uses: actions/checkout@v4
