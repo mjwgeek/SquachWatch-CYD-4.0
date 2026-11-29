@@ -37,7 +37,8 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.x'
+          # pioarduino 55.3.312 rejects Python 3.15; match our OTA build.
+          python-version: '3.11'
 
       # Both caches matter: the toolchain is a ~200MB download and the
       # framework another large unpack, and neither changes between runs.
@@ -47,8 +48,8 @@ jobs:
           path: |
             ~/.platformio
             ~/.cache/pip
-          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
-          restore-keys: pio-${{ runner.os }}-
+          key: pio-py311-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: pio-py311-${{ runner.os }}-
 
       - name: Install PlatformIO
         run: pip install --upgrade platformio
