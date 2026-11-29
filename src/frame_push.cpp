@@ -265,6 +265,14 @@ static void pushPixels(const uint8_t* p, uint32_t total) {
 #define SQW_PUSH_DMA 0
 #endif
 #if SQW_PUSH_DMA
+// Set by busWant(), cleared when the waiter takes the lock; read by the SPI
+// push (pushRowsDma) to step aside mid-frame. Here, not beside that push,
+// because the QSPI board has no such push and still defines busWant().
+static volatile bool s_busWanted = false;
+// Whether the panel's device holds the IDF driver's bus (a frame in flight;
+// on the T-Deck and the Freenove S3, always, once the first frame has gone).
+// Same reason as above.
+static volatile bool s_pushHolds = false;   // the panel's device holds the driver's bus (a frame in flight)
 static uint16_t* s_bounce[2] = { nullptr, nullptr };
 static int32_t   s_bounceW  = 0;
 static int8_t    s_dmaState = 0;             // 0 untried, 1 on, -1 not available
@@ -368,7 +376,9 @@ static bool pushDma(TFT_eSPI& tft, int32_t w) {
         Serial.println("[push] DMA: no room for the bounce buffers; the plain push stays");
         return false;
     }
-    if (!tft.initDMA(false)) {
+    // initDMA() says no when it has already been done -- which it has on the
+    // T-Deck, whose LoRa radio shares this bus and set it up first.
+    if (!tft.initDMA(false) && !tft.DMA_Enabled) {
         Serial.println("[push] DMA: the driver would not start; the plain push stays");
         return false;
     }
@@ -459,6 +469,7 @@ static int32_t pushRowsDma(TFT_eSPI& tft, const uint8_t* p, int32_t w, int32_t r
     // On the S3 the library's own post-transfer callback (dma_end_callback in
     // its S3 processor port) clears SPI_DMA_CONF_REG after every transaction,
     // so its register-fed writes work again without any help from here.
+    return pushed;
 }
 #endif  // !SQW_PUSH_QSPI
 #endif  // SQW_PUSH_DMA
@@ -595,12 +606,6 @@ static bool pushNow(TFT_eSPI& tft, const uint8_t* src, int32_t w, int32_t h, int
         // The bus for the whole frame: the driver's per-transfer lock is a
         // scheduling point, and on one core that is where the radio tasks
         // get in between chunks.
-        if (dma) spi_device_acquire_bus(dmaHAL, portMAX_DELAY);
-#endif
-#if SQW_PUSH_DMA && !SQW_PUSH_QSPI
-        // The bus for the whole frame: the driver's per-transfer lock is a
-        // scheduling point, and on one core that is where the radio tasks
-        // get in between chunks.
         // On the T-Deck the hold is taken once and KEPT: its radio shares
         // this host and works in the gaps between chunks and frames, and the
         // driver's interrupt handler wakes "the device holding the bus" on
@@ -685,7 +690,9 @@ static bool pushNow(TFT_eSPI& tft, const uint8_t* src, int32_t w, int32_t h, int
 #endif  // !SQW_PUSH_DMA_ONLY
         }
 #if SQW_PUSH_DMA && !SQW_PUSH_QSPI
-        if (dma) spi_device_release_bus(dmaHAL);
+#if !defined(TDECK_PLUS) && !defined(FREENOVE_S3)
+        if (dma) { s_pushHolds = false; spi_device_release_bus(dmaHAL); }
+#endif
 #endif
 #if defined(NM_CYD_C5)
         sqwC5SpiClockRestore(c5pcr);
@@ -770,7 +777,29 @@ void asyncWait() {
     xSemaphoreGive(s_done);
 }
 
-void busLock()   { if (s_bus) xSemaphoreTakeRecursive(s_bus, portMAX_DELAY); }
+// The pusher, mid-frame, letting a waiter in: the lock given up, a yield so
+// the waiter (the same priority) gets the core, and the lock taken back,
+// which blocks until the waiter is done. Only when this task holds it: a
+// synchronous push from the loop carries on.
+static void busStepAside() {
+    if (!s_bus || xSemaphoreGetMutexHolder(s_bus) != xTaskGetCurrentTaskHandle()) return;
+    xSemaphoreGiveRecursive(s_bus);
+    taskYIELD();
+    // The give only makes the waiter READY. The T-Deck's radio task is a
+    // lower priority than this one, or on the other core, and either way
+    // the take below won the race nearly every time: the radio got the bus
+    // only between frames, 14-27 ms of waiting per turn (2026-10-13). So
+    // sleep a tick at a time until it has the lock (busLock() clears the
+    // flag once it does), a few ticks at most.
+    for (int i = 0; i < 4 && s_busWanted; i++) vTaskDelay(1);
+    if (xSemaphoreTakeRecursive(s_bus, pdMS_TO_TICKS(500)) != pdTRUE) {
+        Serial.printf("[push] step-aside: the lock did not come back in 500 ms (holder %p)\n", (void*)xSemaphoreGetMutexHolder(s_bus));
+        xSemaphoreTakeRecursive(s_bus, portMAX_DELAY);
+    }
+}
+void busWant()   { s_busWanted = true; }
+bool pushHoldsBus() { return s_pushHolds; }
+void busLock()   { if (s_bus) xSemaphoreTakeRecursive(s_bus, portMAX_DELAY); s_busWanted = false; }
 void busUnlock() { if (s_bus) xSemaphoreGiveRecursive(s_bus); }
 #else
 void busWant() {}
