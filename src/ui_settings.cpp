@@ -67,7 +67,7 @@ static uint8_t s_dexCaught = 0;
 // has turned off) are filtered out by visibleRows() below rather than
 // removed here, so their SettingsRow values stay stable regardless of
 // which mode is active.
-#if defined(FREENOVE_S3) || defined(CYD40)
+#if defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(MARAUDER_V8) || defined(TDECK_PLUS) || defined(MEOWKIT) || defined(CYD40)
 void boardBatteryLine(char* out, size_t n);    // main.cpp: the divider on GPIO9
 #endif
 #if defined(TWATCH_S3)
@@ -268,7 +268,7 @@ static const uint8_t WATCH_ROWS_N = sizeof(WATCH_ROWS) / sizeof(WATCH_ROWS[0]);
 // The SYSTEM page: the rarely-needed machinery, off the main list.
 static const SettingsRow SYSTEM_ROWS[] = {
     SettingsRow::PRIVACY,
-#if defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(MARAUDER_V8) || defined(TDECK_PLUS) || defined(WS_C5_35) || defined(CYD40)
+#if defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(MARAUDER_V8) || defined(TDECK_PLUS) || defined(WS_C5_35) || defined(MEOWKIT) || defined(CYD40)
     SettingsRow::BOARD_BATTERY,
 #if defined(CYD40)
     SettingsRow::SOUND_ALERTS,
@@ -883,9 +883,16 @@ struct ConfirmText {
     const char* verb;     // the button that goes through with it
 };
 static const ConfirmText CONFIRMS[] = {
+#if defined(TAB5)
+    // On the Tab5 the row is the SCREEN CHECK: the touch and which way up.
+    { SettingsRow::CALIBRATE, "SCREEN CHECK?",
+      "Checks the touch and which",
+      "way up the picture is.", "CHECK" },
+#else
     { SettingsRow::CALIBRATE, "RECALIBRATE?",
       "Replaces the touch calibration",
       "you are using right now.", "CALIBRATE" },
+#endif
     // The second line is the part worth stopping for. Outfits earned by
     // detection count are gated on the lifetime total, so zeroing it takes
     // them away again; the ones earned by finding something are not, and
@@ -1304,7 +1311,7 @@ static void rowContent(SettingsRow r, const DetectionEngine& eng, char* valBuf, 
             snprintf(valBuf, valBufN, "%u", (unsigned)IgnoreList::count());
             value = valBuf;
             break;
-#if defined(FREENOVE_S3) || defined(CYD40)
+#if defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(MARAUDER_V8) || defined(TDECK_PLUS) || defined(MEOWKIT) || defined(CYD40)
         case SettingsRow::BOARD_BATTERY:
             label = "BATTERY"; boardBatteryLine(valBuf, valBufN); value = valBuf;
             break;
@@ -1551,7 +1558,11 @@ static void rowContent(SettingsRow r, const DetectionEngine& eng, char* valBuf, 
             label = "SECURITY"; value = Security::enabled() ? "PIN ON" : "OFF";
             break;
         case SettingsRow::CALIBRATE:
+#if defined(TAB5)
+            label = "SCREEN CHECK";
+#else
             label = "CALIBRATE TOUCH";
+#endif
             break;
         case SettingsRow::CHECK_COLORS:
             label = "CHECK COLORS";
