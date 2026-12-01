@@ -5,6 +5,7 @@ on:
     branches: [sync/cyd40-v1.51.1]
     paths:
       - '.github/workflows/stage-cyd40-v1511.yml'
+      - 'src/type_icons_art.h'
   workflow_dispatch:
 
 permissions:
