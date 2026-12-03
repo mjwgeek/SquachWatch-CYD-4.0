@@ -1,0 +1,60 @@
+name: Diagnose upstream December 3 sync for CYD40
+on:
+  push:
+    branches: [sync/cyd40-2026-12-03]
+    paths:
+      - '.github/workflows/diagnose-cyd40-dec03.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.repository == 'mjwgeek/SquachWatch-CYD-4.0'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Test merge without affecting production
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git remote add upstream https://github.com/skizzophrenic/SquachWatch-CYD.git
+          git fetch --no-tags upstream master
+          echo "Production CYD40 staging branch: $(git rev-parse HEAD)"
+          echo "Current upstream: $(git rev-parse FETCH_HEAD)"
+          if git merge-base --is-ancestor FETCH_HEAD HEAD; then
+            echo 'No new upstream commits for this stage.'
+            exit 0
+          fi
+          if git merge --no-ff --no-commit --no-edit FETCH_HEAD; then
+            echo 'Clean merge; no conflicts. This was a dry-run only.'
+            git diff --cached --stat
+            exit 0
+          fi
+          git rev-parse --verify MERGE_HEAD
+          git diff --name-only --diff-filter=U > /tmp/cyd40-conflicts.txt
+          echo 'Upstream conflict paths:'
+          cat /tmp/cyd40-conflicts.txt
+          for file in $(cat /tmp/cyd40-conflicts.txt); do
+            echo "=== Conflict markers: $file ==="
+            grep -n -A 18 -B 10 '^<<<<<<< \|^=======\|^>>>>>>>' "$file" | head -260 || true
+          done
+          git diff --cc --no-color > /tmp/cyd40-conflict-hunks.patch
+          {
+            echo '### No production change made'
+            echo 'Upstream conflicts require reconciliation on the isolated staging branch.'
+            echo '~~~'
+            cat /tmp/cyd40-conflicts.txt
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cyd40-dec03-conflict-diagnostics
+          path: |
+            /tmp/cyd40-conflicts.txt
+            /tmp/cyd40-conflict-hunks.patch
+          if-no-files-found: ignore
+          retention-days: 14
