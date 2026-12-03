@@ -38,7 +38,7 @@ jobs:
           set -euo pipefail
           # Do not redo a reviewed migration from old master while its staging
           # PR is open. It may already be running on real hardware via test OTA.
-          pending="$(gh pr list --repo "$GITHUB_REPOSITORY" --base master --state open --limit 100 --json number,headRefName --jq '.[] | select(.headRefName | startswith("sync/cyd40-v")) | .number')"
+          pending="$(gh pr list --repo "$GITHUB_REPOSITORY" --base master --state open --limit 100 --json number,headRefName --jq '.[] | select(.headRefName | startswith("sync/cyd40-")) | .number')"
           if [ -n "$pending" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "deferred=true" >> "$GITHUB_OUTPUT"
