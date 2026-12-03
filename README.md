@@ -261,6 +261,161 @@ stands, as a polaroid of the sender's Squachy with his name in the margin,
 the message on a note beside it and the time it came, until you tap it.
 The power saver never dims this screen.
 
+**Settings → DESK SETTINGS** is the desk's own page (the gear on the desk
+opens it too):
+
+| Row | What it does |
+|---|---|
+| **OPEN DESK** | Goes to the desk |
+| **BACKGROUND** | The desk's scene, separate from the main screen's |
+| **CLOCK FONT** | DIGITAL (seven-segment) or BANGERS |
+| **CLOCK SIZE** | SMALL, MEDIUM, LARGE or X-LARGE. A size that would not fit across the screen is held back, so on narrow or upright screens X-LARGE may look no bigger than LARGE |
+| **CLOCK BG** | What plays inside the clock: PLAIN, RAIN, SNOW, TOASTERS, FIRE, STARFIELD or FIREFLIES |
+| **CLOCK FORMAT** | 12 HOUR or 24 HOUR |
+| **DESK ALERT** | What a catch does on the desk: CARD (the small card, the default), BIG CARD (a box over most of the screen for a few seconds) or FULL SCREEN (straight to the full ALERT). A tap on either card opens the full alert |
+| **ZONE** | Your time zone |
+| **SQUAD ON DESK** | Whether visiting squad members turn up under the clock at all. OFF by default |
+| **HOW MANY** | How many of them, the same choices as the SquachMesh menu's CROWD. Follows CROWD until you change it |
+| **VISITOR** | With one visitor: CHATS (the two of them talk in place, bigger, with their words up on the clock) or FULL VISIT (the main screen's whole visit: walk in, high five, set pieces, emotes) |
+
+### Human sensing
+
+<p align="center">
+  <img src="docs/breathe-the-pressure.gif" width="640"
+       alt="HUMAN SENSING: the SPECTRUM waterfall, the NOW, FLOOR, PEAK and MARGIN tiles and the MOTION graph on a still room, then someone walking through, then someone sitting still; the same screen on the watch and the Cardputer; and a router turning the board away, with the board waiting before it tries again.">
+</p>
+
+**SETTINGS > HUMAN SENSING** turns the board's WiFi radio into a motion
+sensor. It joins your saved network (add one in **SETTINGS > WIFI
+NETWORKS** first), pings the router fifty times a second, and watches how
+the radio signal between them changes. A person moving through that path
+changes it a lot; an empty room barely at all. It takes about 15 seconds
+to learn the empty room, so keep still while it says PLEASE STAND BY.
+
+The screen shows **SPECTRUM** (how fast the signal is changing, the newest
+on top and the last 11 seconds sliding down), the **NOW / FLOOR / PEAK /
+MARGIN** tiles, **MOTION** (the last 30 seconds against the line that
+counts as movement) and a banner: CLEAR, PRESENCE (someone moved in the
+last 15 seconds), or what the radio is doing. **RECAL** re-learns the empty
+room, **SLEEP** turns the screen off while sensing carries on (a tap or a
+key wakes it), and **BACK** goes to Settings. Detection pauses while this
+screen is up: there is one radio. On the T-Deck, Backspace, R and S do the
+same, and O hands the radio straight back to the detector; on the StickS3
+and the Cardputer, the cursor's press re-calibrates and HOME leaves.
+
+**Three more pages** on the boards with the room for them (the Freenove S3
+3.5in and 2.8in, the T-Deck Plus and the Tab5): swipe, or press , and . on
+the T-Deck, to turn the page. The dots at the top say which page you are on,
+and the board comes back to the same page after a restart. These three are
+**EXPERIMENTAL** and say so at the top of the screen: telling more than "something
+moved" from one router's signal is hard, and they can be wrong. SENSING itself
+is not.
+
+| Page | What it shows |
+|---|---|
+| **SCOPE** | A radar of the WiFi paths around the board (your router plus the busiest other transmitters), each one lighting up as something moves through it |
+| **SNEAK** | A game: START RUN, then cross the room without tripping the sensor. LEVEL sets how still you have to be (the Tab5 also keeps a high score table) |
+| **VITALS** | Sit still between the board and the router and it reads your breathing from the signal: breaths a minute, a waterfall of the rhythm, a breath loop and a session log. NEW SESSION starts the log again. It is a toy, not a medical device |
+
+<p align="center">
+  <img src="docs/every-breath.gif" width="640"
+       alt="The Tab5's four HUMAN SENSING pages (SENSING, SCOPE, SNEAK, VITALS), then VITALS on the Freenove S3 3.5 inch and SCOPE on the T-Deck Plus.">
+</p>
+
+It works best with you somewhere between the board and the router. If the
+router refuses the board, it waits longer each time before trying again
+(20 seconds, then 40, up to 5 minutes) instead of getting itself blocked.
+A board switched off on this screen comes back to it. Privacy Mode keeps
+the network's name and address off the screen and the console. Every
+ESP32 and ESP32-S3 board has it, and so does the Tab5, which senses with
+its own ESP32-C6 radio (it joins your network over the C6, so add one in
+**SETTINGS > WIFI NETWORKS** first). The ESP32-C5 boards do not yet.
+
+## The alert card
+
+A catch takes the screen as a card with a verdict on it: **NEW**, **MET
+BEFORE** (a regular, with its name), **FOLLOWING**, or **SPAM FLOOD**, beside
+the type and its icon. Under that is the trail: a line of the places you have
+stopped at since the device was first heard, with the time at each, the
+distance between them where the board has a position, and a YOU pin
+standing on HERE. A row of ticks says why the verdict is what it is (AWAY from its
+owner, at EVERY STOP, how many MIN it has been with you, CLOSER), a ladder
+shows the last minute of its signal, and the rows under it give the rest:
+who, the address, first and last seen, and for a tracker an OWNER row (WITH
+OWNER, AWAY and for how long, or NOT SET UP for a tag nobody has paired),
+then confidence. Every skin keeps the OWNER row; on a card short of room,
+confidence goes first. Catches that arrive while a card
+is up wait behind it and the **+N MORE** chip steps through them; before
+this they were dropped. Only the first card gathers a line: in a crowd,
+catches heard while a waiting card is up go to the LOG, and after a busy run
+the main screen gets 15 seconds before the next card, with a **BUSY HERE**
+toast counting what went to the LOG instead. A device you WATCH always
+gets through.
+
+**FOLLOWING** means the device was heard at three or more of your stops
+over at least a quarter of an hour, and at every stop in between. A "stop"
+is where the WiFi around you changes wholesale (or, on a board with a GPS
+fix, 300 m from the last one), so it works without GPS; with GPS the stops
+are spaced to scale and the legs carry distances. A tracker's card also says
+whether it is **WITH OWNER** or **AWAY** from its owner, read from the
+tag's own advert, with how long. A phone changes its Bluetooth address every
+quarter hour and never earns FOLLOWING; a tag away from its owner keeps its
+address for most of a day, which is exactly what makes the check work.
+
+Five buttons along the bottom: **RING** (or **HUNT** where RING does not
+apply), **WATCH**, **SNOOZE**, **IGNORE**, **INFO**. On the keyboards they
+are their first letters, and **N** steps to the next waiting catch.
+
+**INFO** opens the MORE INFO card, in the type's colour: a plain-English
+headline, a **SURE**, **LIKELY** or **MAYBE** pill and WHY it says that,
+the description (MORE pages through it), a TIP, and tiles for how often and
+where you have seen it. On the T-Deck, the 3.5" and a sideways 2.8" it opens
+inside your alert card skin.
+
+**Hold a LOG row** and that device's card opens, the same card a catch
+brings up, so its trail, owner state and signal are a press away. A card
+opened this way stays until you close it, goes back to LOG, and is not
+counted as a new catch; a tracker's card puts **HUNT** where SNOOZE was,
+next to RING, and its INFO page starts with where it was seen when the board
+had a position.
+
+### Alert card skins
+
+**Settings > APPEARANCE > ALERT CARD** puts the card in a window from
+another operating system. Same card, same buttons, eleven looks:
+
+| Skin | What it is |
+|---|---|
+| **TRAIL** | The card above, as it has always been drawn |
+| **SUNSET 95** | Windows 95 bones in sunset colours: the verdict in the title bar, the chips in a menu bar |
+| **NEON DESKTOP** | The card split into TRAIL, SIGNAL and DETAILS windows, the buttons a taskbar |
+| **SYSTEM 7** | A classic Mac at dusk: menu bar, pinstriped title, RING as the default button. Opens with zoom rectangles |
+| **GLASS** | Frosted glass over the sunset. Grows out of the middle, then a band of light sweeps across |
+| **TILING** | A tiling window manager: tiles, a status bar with the queue as workspaces, hotkeys on the dock |
+| **BEOS** | The yellow tab and a Deskbar. The tab slides in and the window unrolls under it |
+| **AMIGA** | Workbench blue and orange. The alert is its own screen and rises over the Workbench |
+| **NEXTSTEP** | Black title bar, grey bevels, a Dock with a tile for each catch |
+| **XP LUNA** | Luna blue and a green RING. Dissolves in; a balloon pops up for a new catch |
+| **AQUA** | Traffic lights, pinstripes and gel buttons, RING throbbing. Drops in like a sheet |
+| **TERMINAL** | Nothing but characters. Types itself out, scanlines and all |
+
+**STYLE** opens a made-up AirTag that has been following you, drawn in the
+current style, with an arrow in each bottom corner: step through the styles
+the way OUTFIT steps through outfits (each one is kept as you land on it),
+and tap anywhere else to go back. The page's other two rows:
+**OPEN WITH ANIMATION** (each style's opening, or none) and **SUNSET
+BEHIND** (the sunset behind the window, or a plain colour). The sunset holds
+still: a moving one tore across the screen.
+
+Every skin follows the colour theme: its colours are worked out from the
+theme's own, and a theme with a black background keeps it black inside the
+window. **DU5K**, a seventh theme, is the dusk the skins were designed in.
+The ESP32 CYDs and the C5 boards carry seven of the eleven, for flash: SUNSET
+95, SYSTEM 7, GLASS, AMIGA, XP LUNA, AQUA and TERMINAL. The S3 boards carry
+all eleven. Screens too small for a window (the T-Watch, the StickS3, the
+Cardputer, a CYD turned portrait) always show TRAIL. New boards come up in SYSTEM 7 on the
+ESP32 CYDs and GLASS on the S3 boards.
+
 ## Alert controls
 
 A detector that cries wolf gets switched off, so there are a few ways to
