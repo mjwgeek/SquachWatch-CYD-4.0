@@ -9,8 +9,8 @@
 #include "gnss.h"
 #endif
 #include <SD.h>
-#if defined(FREENOVE_S3) || defined(FREENOVE_S3_35)
-// The Freenove S3's slot is wired for SDMMC, not SPI: every card call in this
+#if defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(MEOWKIT)
+// The Freenove S3's slot (and the MeowKit's) is wired for SDMMC, not SPI: every card call in this
 // file goes through CARD, which is SD_MMC there and SD everywhere else. Both
 // are an fs::FS, so open/remove/cardSize read the same either way.
 #include <SD_MMC.h>
@@ -92,7 +92,12 @@ bool SdLog::begin() {
     // mount was actually short of. See the note at the top of detection.cpp.
     Serial.printf("[sd] mounting: heap %lu, largest block %lu\n", (unsigned long)ESP.getFreeHeap(),
                   (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-#if defined(FREENOVE_S3) || defined(FREENOVE_S3_35)
+#if defined(MEOWKIT)
+    // The MeowKit's slot is SDMMC with one data line wired: CLK 47, CMD 48,
+    // D0 21 (the maker's pin map). 1-bit only, so no 4-bit try first.
+    SD_MMC.setPins(47, 48, 21);
+    if (!SD_MMC.begin("/sd", true, false, SDMMC_FREQ_DEFAULT, SD_MAX_FILES)) {
+#elif defined(FREENOVE_S3) || defined(FREENOVE_S3_35)
     // SDMMC on the S3's GPIO matrix. Pins from Freenove's own SDMMC sketch and
     // the schematic: CLK 38, CMD 40, D0 39, D1 41, D2 48, D3 47 on the 2.8",
     // CLK 5, CMD 4, D0 6, D1 7, D2 2, D3 3 on the 3.5", each with a 10K
@@ -282,7 +287,32 @@ void SdLog::logEvent(const Detection& d) {
     (void)w;
 }
 
+void SdLog::release() {
+    if (!_ready) return;
+    FramePush::busLock();
+    CARD.end();
+    FramePush::busUnlock();
+    _ready = false;
+    _released = true;
+    _filename[0] = '\0';
+    Serial.printf("[sd] card let go for HUMAN SENSING: largest block now %lu\n",
+                  (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+}
+
+bool SdLog::resume() {
+    if (!_released) return _ready;
+    _released = false;
+    FramePush::busLock();
+    const bool ok = begin();
+    FramePush::busUnlock();
+    return ok;
+}
+
 void SdLog::wipe() {
+    // A wipe while the card is let go (the duress PIN during HUMAN SENSING)
+    // mounts it first: the history it must erase is still on the card.
+    if (!_ready && _released && !resume())
+        Serial.println("[sd] WIPE: the card would not mount again; its log files are NOT erased");
     if (!_ready) return;
     FramePush::busLock();
     // Walk the root and remove every file this firmware writes. Names are

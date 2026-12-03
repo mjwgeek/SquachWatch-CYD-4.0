@@ -49,6 +49,53 @@
 #include "sense_store.h"
 #include "ui_sensing_cyd.h"
 #include "sense_cyd.h"
+// A board with no PSRAM (the 2.8" CYD) cannot run HUMAN SENSING with the
+// Bluetooth stack up: about 9 KB is left in one piece, the spectrum buffer
+// fails and the join is refused (issue #175, 2026-11-30). There, HUMAN
+// SENSING runs on a boot without Bluetooth: opening the screen restarts into
+// it (Settings::sensing() brings the screen back), and leaving restarts with
+// Bluetooth on again. Never torn down live: a NimBLE re-init that fails for
+// want of heap aborts. After PR #154's Ragnar link, which does the same.
+// Not on the Tab5 (its Bluetooth is the C6's), and not in the web emulator,
+// which compiles this file and has no board to restart.
+//
+// Where the frame buffer is the plain 8-bit full-screen one, no restart: the
+// sensing screen draws in two half-height bands through the top half of it,
+// and the bottom half is lent to the sensing buffers for the visit
+// (include/sense_arena.h). That leaves the heap to the WiFi join with
+// Bluetooth still up (measured 2026-12-02 on the soak board: Bluetooth takes
+// 18 KB, sensing's own buffers 15 KB of what the join needs). Leaving may
+// still restart, only when the join left the heap in pieces (the stop branch
+// in loop()). Not the 3.5", whose frame buffer is already half a screen.
+#if defined(ARDUINO_ARCH_ESP32) && !defined(TAB5)
+#define SENSE_NO_BLE 1
+#include "sense_arena.h"
+#if !defined(CYD35)
+#define SENSE_ARENA 1
+static bool s_senseArenaOn = false;      // the frame buffer's bottom half is sensing's
+static bool s_senseArenaVisit = false;   // this visit used it (checked on the way out)
+static uint32_t s_senseHeapCheckAt = 0;  // when to look at the heap after such a visit
+static bool senseArenaUsable();          // after `frame`, below
+static bool senseNeedsNoBle() { return !psramFound() && !senseArenaUsable(); }
+#else
+#define SENSE_ARENA 0
+static bool senseNeedsNoBle() { return !psramFound(); }
+#endif
+static bool s_senseNoBleBoot = false;   // this boot skipped Bluetooth for it
+[[noreturn]] static void senseRestart(const char* why) {
+    Serial.printf("[sense] restarting %s\n", why);
+    Serial.flush();
+    delay(200);
+    ESP.restart();
+    for (;;) {}
+}
+#else
+#define SENSE_NO_BLE 0
+#define SENSE_ARENA 0
+#endif
+#endif
+#ifndef SENSE_ARENA
+#define SENSE_ARENA 0
 #endif
 // The frame buffer forced into INTERNAL RAM on the boards whose blit reads it
 // scattered (the CrowPanel's twitch, the Tab5's column-wise walk): plain
@@ -67,6 +114,9 @@
 #endif
 #if defined(CYD32C) || defined(CYD35C) || defined(TDECK_PLUS)
 #include "gt911_touch.h"
+#endif
+#if defined(MEOWKIT)
+#include "meowkit_board.h"   // the AXP173 rails, the PCA9557 (panel reset/CS), the backlight
 #endif
 #if defined(WAVESHARE_C5)
 #include "waveshare_c5_board.h"   // the CH32 helper (reset, backlight) and the CST3530
@@ -532,7 +582,17 @@ static void drawCrashCard(TFT_eSPI& t) {
 #define BL_PIN_ORIG 21
 #define BL_PIN_CAP  27
 #define BL_PIN_AWOK 32
+#if defined(SQW_SMALL)
+#define BL_PIN_S3   38   // the StickS3's and the Cardputer ADV's
+#elif defined(FREENOVE_S3_35)
+#define BL_PIN_S3   41   // the Freenove 3.5"'s, through a BSS138 (HIGH is on)
+#elif defined(MEOWKIT)
+#define BL_PIN_S3   42   // the MeowKit's, ACTIVE LOW: LEDC drives it inverted (MeowKit::backlightAttach)
+#elif defined(TDECK_PLUS)
+#define BL_PIN_S3   42   // the T-Deck's 16-step driver chip: HIGH is full, pulses step it (tdeckBacklight)
+#else
 #define BL_PIN_S3   45   // the T-Watch S3's and the Freenove S3's, both
+#endif
 #define BL_CH_ORIG  0
 #define BL_CH_CAP   1
 #define BL_CH_AWOK  2
@@ -570,6 +630,17 @@ constexpr bool PANEL_NEEDS_INVERSION = true;
 #elif defined(FREENOVE_S3)
 // Freenove's own setup for the S3 2.8" (FNK0104AB) turns inversion on, and
 // confirmed on an FNK0104B 2026-09-25: colours right with INVERT untouched.
+constexpr bool PANEL_NEEDS_INVERSION = true;
+#elif defined(MEOWKIT)
+// The maker's own panel setup for the MeowKit's IPS ST7789 turns inversion on.
+constexpr bool PANEL_NEEDS_INVERSION = true;
+#elif defined(TDECK_PLUS)
+// LilyGo's T-Deck setup turns inversion on for its ST7789. UNCONFIRMED by
+// eye until the board is looked at; INVERT in Settings flips it if wrong.
+constexpr bool PANEL_NEEDS_INVERSION = true;
+#elif defined(CYD32C)
+// The same IPS ST7789 as the Freenove 3.2". UNCONFIRMED until looked at;
+// INVERT in Settings flips it if wrong.
 constexpr bool PANEL_NEEDS_INVERSION = true;
 #elif defined(FREENOVE32)
 // Freenove's own setup for the 3.2" turns inversion on. UNCONFIRMED here
@@ -699,6 +770,55 @@ bool                usingCapTouch = false;
 // banded render to direct-to-tft; the other board's `canvas` pointer
 // gets reseated to &tft directly at the point of failure instead.
 bool                frameBufferOk = true;
+#if SENSE_ARENA
+// The frame buffer HUMAN SENSING can borrow half of: the plain 8-bit sprite
+// the size of the screen, pushed by FramePush (which takes a buffer and a
+// row count, so the top half can go to either half of the panel).
+static bool senseArenaUsable() {
+    return frameBufferOk && canvas == &frame && frame.created() && frame.buf() &&
+           frame.getColorDepth() == 8 && frame.bufW() == tft.width() && frame.bufH() == tft.height() &&
+           (frame.bufH() & 1) == 0 && FramePush::available() && FramePush::enabled();
+}
+// Lent at the start of a visit, taken back once senseCydStop() and
+// SenseStore::end() are done with it.
+static void senseArenaTake() {
+    const size_t half = (size_t)frame.bufW() * (size_t)(frame.bufH() / 2);
+    SenseArena::set(frame.buf() + half, half);
+    s_senseArenaOn = true;
+    s_senseArenaVisit = true;
+    // Anything drawn outside drawTwoBand (the screen-change glitch, a stray
+    // overlay) is clipped to the top half from here on, so nothing paints
+    // over what sensing keeps below it.
+    frame.setRowCap(frame.bufH() / 2);
+    frame.setViewportCapped(0, 0, frame.bufW(), frame.bufH());
+    Serial.printf("[sense] buffers in the frame's lower half (%u bytes); Bluetooth stays on\n", (unsigned)half);
+}
+static void senseArenaGive() {
+    if (!s_senseArenaOn) return;
+    SenseArena::set(nullptr, 0);
+    s_senseArenaOn = false;
+    frame.setRowCap(0);
+    frame.resetViewport();
+    // What sensing kept there is not a picture. A screen entered through
+    // senseArenaLeave() draws over it in its Init; one entered any other way
+    // at least gets a blank lower half rather than noise.
+    frame.fillRect(0, frame.bufH() / 2, frame.bufW(), frame.bufH() - frame.bufH() / 2, Theme::BG);
+    FramePush::invalidate();
+}
+// Leaving the screen with the buffer lent out. Called first thing by the
+// screens sensing exits to (the main screen, SETTINGS, WIFI ADD, the lock),
+// so sensing lets go of the bottom half BEFORE the next screen's Init draws:
+// that Init would otherwise be clipped to the top half. The loop's sensing
+// block puts the detector back on its next pass, as it always has.
+static bool s_senseLeftEarly = false;
+static void senseArenaLeave() {
+    if (!s_senseArenaOn) return;
+    senseCydStop();
+    SenseStore::end();
+    senseArenaGive();
+    s_senseLeftEarly = true;
+}
+#endif
 #if SQW_PUSH_ASYNC
 // The frame the push task is reading while the loop draws into `frame`'s
 // own; the two trade places every pushFrame(). See FramePush::asyncSubmit().
@@ -776,6 +896,10 @@ __attribute__((unused)) static void diceSceneKey() {
 // fallback still needs to actually clear itself in a reasonable time
 // if nobody's there to tap it.
 const uint32_t      ALERT_AUTO_DISMISS_MS = 10000;
+// A card that waited in the pile gets a shorter turn: five cards in a row at
+// ten seconds each was most of a minute of alerts in a busy street. The
+// first card keeps its ten; everything behind it is in the LOG anyway.
+const uint32_t      ALERT_QUEUED_DISMISS_MS = 4000;
 // Longer than an alert's: this one is a reward, not a warning, and the
 // reveal animation alone eats the first second of it.
 const uint32_t      OUTFIT_UNLOCK_AUTO_MS = 12000;
@@ -792,8 +916,11 @@ uint8_t             screenRotation = 1;
 // The Tab5 and the 7in CrowPanel draw landscape only: their display shims
 // ignore setRotation(). A rotate there turned the touch map but not the
 // picture, so every tap landed somewhere else, and the saved rotation kept
-// it that way across power cycles. Those boards stay at rotation 1 and show
-// no rotate button.
+// it that way across power cycles. Those boards stay at rotation 0 (their
+// DEFAULT_ROTATION: landscape as wired, and the frame TouchFit's built-in
+// map expects) and show no rotate button. v1.51.0 left them at this file's
+// default of 1 instead, which turned every tap a quarter turn -- reported on
+// a Tab5 2026-11-30.
 #if defined(TAB5) || defined(CROWPANEL7)
 #define SQW_FIXED_LANDSCAPE 1
 #endif
@@ -892,6 +1019,13 @@ static uint16_t CAP_NY_MIN = St77922Touch::NY_MIN, CAP_NY_MAX = St77922Touch::NY
 // five-target calibration still runs on first boot.
 static uint16_t CAP_NX_MIN = 0, CAP_NX_MAX = 239;
 static uint16_t CAP_NY_MIN = 0, CAP_NY_MAX = 319;
+#elif defined(MEOWKIT)
+// The FT6336 reports the panel's own 240x320 pixels in its native portrait
+// frame (register X across the short side, Y down the long one), the same
+// frame the panel's rotation 0 draws in: a pass-through, and initTouchFit()
+// turns it with the screen.
+static uint16_t CAP_NX_MIN = 0, CAP_NX_MAX = TFT_WIDTH - 1;
+static uint16_t CAP_NY_MIN = 0, CAP_NY_MAX = TFT_HEIGHT - 1;
 #elif defined(WS_C5_35)
 // The FT6336 reports the panel's own 320x480 pixels (WsTouch::read() drops
 // anything outside them). Without this the 3.5" fell through to the 2.8"
@@ -1215,7 +1349,12 @@ static const int      STICK_KEY1 = 11, STICK_KEY2 = 12;
 // stickPoll), at the cursor or at the screen's own way back.
 // `ch` is a character typed on the Cardputer's keyboard while a text screen
 // is up; `hot` a letter pressed anywhere else, for the hotkeys.
-struct SmallKeys { bool press, next, prev, home, back, select; char ch, hot; };
+// `dir` is set beside next/prev by the keys that have a way to them (the
+// T-Deck's ball, the MeowKit's stick): 1 up, 2 down, 3 left, 4 right. The
+// cursor then goes to the stop that way on the screen (stickDirStop), not
+// the next one in reading order: up from MODE is the box above it, not LOG.
+struct SmallKeys { bool press, next, prev, home, back, select; char ch, hot; uint8_t dir; };
+[[maybe_unused]] static const char* const STICK_DIR_NAME[5] = { "-", "up", "down", "left", "right" };
 #if SQW_DEVTOOLS
 // Dev builds only: keys typed on the serial console (KEY NEXT / PREV / HOME /
 // PRESS [ms]), so a screen can be reached without a hand on the device. Set by
@@ -1396,13 +1535,191 @@ static SmallKeys smallKeysRead() {
     k.press = s_cardEnter;
     return k;
 }
+#elif SQW_TRACKBALL && defined(ES3N28P)
+// The LCDwiki ES3N28P: the Freenove 2.8"'s board with no touch panel, and one
+// button free to drive the cursor -- BOOT, GPIO0, LOW while pressed, with the
+// board's own pull-up (the 2.8" Freenove build gives it no other job: see
+// SQW_BOOT_BTN). One button, so its length says what it means:
+//
+//   tap (< ES_SELECT_MS)          the next stop on the screen
+//   held ES_SELECT_MS, released   SELECT: a tap at the cursor
+//   held ES_HOME_MS               HOME, at once, without waiting for the release
+//
+// With the cursor hidden (TDECK_CURSOR_MS after the last key) a tap or a
+// SELECT only shows it again, as the trackball's first roll does.
+static const int      ES_BTN = 0;
+static const uint32_t ES_DEBOUNCE_MS = 30, ES_SELECT_MS = 500, ES_HOME_MS = 1500;
+volatile uint8_t g_ballEdgesPerStep = 1;   // TBALL n on the console: unused here, kept for the console's sake
+volatile bool    g_ballTrace = false;      // TBALL: print each key as it goes
+static bool     s_tbOk = false;
+static bool     s_tdeckBackKey = false;    // nothing sets it here; stickPoll's BACK path reads it
+static bool     s_esRaw = false, s_esDown = false, s_esHome = false, s_esArmed = false;
+static uint32_t s_esRawAt = 0, s_esDownAt = 0;
+static bool stickCursorShown(uint32_t now);
+static bool stickListBusy();
+static void tdeckBallBegin() {
+    pinMode(ES_BTN, INPUT_PULLUP);
+    // A BOOT still held from the reset is not a press: nothing counts until
+    // it has been seen up once.
+    s_esArmed = digitalRead(ES_BTN) == HIGH;
+    s_tbOk = true;
+    Serial.printf("[keys] ES3N28P: BOOT (GPIO %d) is the cursor -- tap next, hold %lu ms select, %lu ms home\n",
+                  ES_BTN, (unsigned long)ES_SELECT_MS, (unsigned long)ES_HOME_MS);
+}
+// TBALL on the console: the button's level now (0 is pressed).
+void tdeckBallStatus() {
+    Serial.printf("[keys] %s; BOOT %d\n", s_tbOk ? "on" : "NOT STARTED", digitalRead(ES_BTN));
+}
+// Anything for stickPoll to do: the button down, or a BACK not yet taken.
+static bool tdeckBallPending() {
+#if SQW_DEVTOOLS
+    if (g_devKey || s_devPressUntil) return true;   // KEY NEXT / PRESS from the console
+#endif
+    if (!s_tbOk) return s_tdeckBackKey;
+    return s_tdeckBackKey || s_esDown || s_esRaw || digitalRead(ES_BTN) == LOW;
+}
+// A finger on the glass (an ES3C28P running this build): drop the press.
+static void tdeckBallForget() {
+    s_esDown = false; s_esHome = true;   // the release that follows does nothing
+}
+static SmallKeys smallKeysRead() {
+    SmallKeys k = {};
+    if (s_tdeckBackKey) { s_tdeckBackKey = false; k.back = true; }
+    if (!s_tbOk) return k;
+    const uint32_t now = millis();
+    const bool raw = digitalRead(ES_BTN) == LOW;
+    if (!raw) s_esArmed = true;
+    if (!s_esArmed) return k;
+    if (raw != s_esRaw) { s_esRaw = raw; s_esRawAt = now; return k; }
+    if (now - s_esRawAt < ES_DEBOUNCE_MS) return k;
+    if (raw && !s_esDown) {                       // pressed
+        s_esDown = true; s_esDownAt = s_esRawAt; s_esHome = false;
+    } else if (raw && !s_esHome && now - s_esDownAt >= ES_HOME_MS) {
+        s_esHome = true; k.home = true;           // held: home, now
+        if (g_ballTrace) Serial.println("[keys] BOOT held: home");
+    } else if (!raw && s_esDown) {                // released
+        s_esDown = false;
+        if (!s_esHome) {
+            const uint32_t held = s_esRawAt - s_esDownAt;
+            if (held >= ES_SELECT_MS) { k.select = true; if (g_ballTrace) Serial.printf("[keys] BOOT %lu ms: select\n", (unsigned long)held); }
+            else                      { k.next = true;   if (g_ballTrace) Serial.printf("[keys] BOOT %lu ms: next\n", (unsigned long)held); }
+        }
+    }
+    return k;
+}
+#elif SQW_TRACKBALL && defined(MEOWKIT)
+// The MeowKit's joystick and its A and B buttons, standing in for the
+// T-Deck's trackball: the same cursor beside the touch panel, through the
+// same functions (SQW_TRACKBALL is set for it in platformio.ini). Every line
+// is a plain switch to ground with a pull-up -- up GPIO12, down 18, left 17,
+// right 8, A 6, B 4 (the maker's pin map) -- so they are read as levels, not
+// counted as edges.
+//
+//   up / left     the stop before;  down / right  the next one. Held, it
+//                 repeats after JOY_REPEAT_FIRST_MS, every JOY_REPEAT_MS.
+//   A             presses at the cursor for as long as it is held, so a long
+//                 press is still one. With the cursor hidden it only shows it.
+//   B             BACK; held JOY_HOME_MS, HOME.
+static const int JOY_PINS[4] = { MeowKit::PIN_JOY_UP, MeowKit::PIN_JOY_LEFT, MeowKit::PIN_JOY_DOWN, MeowKit::PIN_JOY_RIGHT };
+static const uint32_t JOY_REPEAT_FIRST_MS = 400, JOY_REPEAT_MS = 140, JOY_HOME_MS = 700, JOY_DEBOUNCE_MS = 20;
+volatile uint8_t g_ballEdgesPerStep = 1;   // TBALL n on the console: unused here, kept for the console's sake
+volatile bool    g_ballTrace = false;      // TBALL: print each key as it goes
+static bool     s_tbOk = false;
+static bool     s_tdeckBackKey = false;    // a BACK waiting (B released short)
+static bool     s_joyDir = false;          // a direction held, debounced
+static int8_t   s_joyWay = 0;              // -1 back, +1 forward
+static uint32_t s_joyNextAt = 0;
+static bool     s_aRaw = false, s_aDown = false, s_aShowOnly = false;
+static uint32_t s_aAt = 0;
+static bool     s_bDown = false, s_bHome = false;
+static uint32_t s_bAt = 0;
+static bool stickCursorShown(uint32_t now);
+static bool stickListBusy();
+static void tdeckBallBegin() {
+    for (int i = 0; i < 4; i++) pinMode(JOY_PINS[i], INPUT_PULLUP);
+    pinMode(MeowKit::PIN_BTN_A, INPUT_PULLUP);
+    pinMode(MeowKit::PIN_BTN_B, INPUT_PULLUP);
+    s_tbOk = true;
+    Serial.printf("[keys] joystick on GPIO %d/%d/%d/%d (up/left/down/right), A GPIO %d, B GPIO %d\n",
+                  JOY_PINS[0], JOY_PINS[1], JOY_PINS[2], JOY_PINS[3], MeowKit::PIN_BTN_A, MeowKit::PIN_BTN_B);
+}
+// TBALL on the console: each line's level now (0 is pressed).
+void tdeckBallStatus() {
+    Serial.printf("[keys] %s; up %d left %d down %d right %d A %d B %d\n", s_tbOk ? "on" : "NOT STARTED",
+                  digitalRead(JOY_PINS[0]), digitalRead(JOY_PINS[1]), digitalRead(JOY_PINS[2]), digitalRead(JOY_PINS[3]),
+                  digitalRead(MeowKit::PIN_BTN_A), digitalRead(MeowKit::PIN_BTN_B));
+}
+// The way the stick is pushed, as SmallKeys::dir: 1 up, 2 down, 3 left,
+// 4 right; 0 for none, or for two at once (a corner).
+static int8_t joyWayNow() {
+    const bool u = digitalRead(JOY_PINS[0]) == LOW, l = digitalRead(JOY_PINS[1]) == LOW;
+    const bool d = digitalRead(JOY_PINS[2]) == LOW, r = digitalRead(JOY_PINS[3]) == LOW;
+    if (u + l + d + r != 1) return 0;
+    return u ? 1 : d ? 2 : l ? 3 : 4;
+}
+// Anything for stickPoll to do: a key down, or a BACK not yet taken.
+static bool tdeckBallPending() {
+#if SQW_DEVTOOLS
+    if (g_devKey || s_devPressUntil) return true;   // KEY NEXT / PRESS from the console
+#endif
+    if (!s_tbOk) return s_tdeckBackKey;
+    return s_tdeckBackKey || s_joyDir || s_aDown || s_aRaw || s_bDown || joyWayNow() != 0 ||
+           digitalRead(MeowKit::PIN_BTN_A) == LOW || digitalRead(MeowKit::PIN_BTN_B) == LOW;
+}
+// A finger on the glass: whatever the keys were doing is dropped.
+static void tdeckBallForget() {
+    s_joyDir = false; s_joyWay = 0;
+}
+static SmallKeys smallKeysRead() {
+    SmallKeys k = {};
+    if (s_tdeckBackKey) { s_tdeckBackKey = false; k.back = true; }
+    if (!s_tbOk) return k;
+    const uint32_t now = millis();
+    // The stick: a step on the way in, then the repeat while it is held.
+    const int8_t way = joyWayNow();
+    if (way == 0) { s_joyDir = false; s_joyWay = 0; }
+    else if (!s_joyDir || way != s_joyWay) {
+        s_joyDir = true; s_joyWay = way;
+        s_joyNextAt = now + JOY_REPEAT_FIRST_MS;
+        k.dir = (uint8_t)way;
+    } else if ((int32_t)(now - s_joyNextAt) >= 0 && !stickListBusy()) {
+        s_joyNextAt = now + JOY_REPEAT_MS;
+        k.dir = (uint8_t)way;
+    }
+    if (k.dir) { k.next = k.dir == 2 || k.dir == 4; k.prev = !k.next; }
+    if (k.dir && g_ballTrace) Serial.printf("[keys] %s\n", STICK_DIR_NAME[k.dir]);
+    // A: the press, debounced.
+    const bool a = digitalRead(MeowKit::PIN_BTN_A) == LOW;
+    if (a != s_aRaw) { s_aRaw = a; s_aAt = now; }
+    else if (a != s_aDown && now - s_aAt >= JOY_DEBOUNCE_MS) {
+        s_aDown = a;
+        if (a) {
+            s_aShowOnly = !stickCursorShown(now);
+            if (s_aShowOnly) k.select = true;   // with the cursor hidden: only shows it
+            if (g_ballTrace) Serial.printf("[keys] A%s\n", s_aShowOnly ? " (shows the cursor)" : "");
+        }
+    }
+    k.press = s_aDown && !s_aShowOnly;
+    // B: BACK on a short press, HOME once held.
+    const bool b = digitalRead(MeowKit::PIN_BTN_B) == LOW;
+    if (b && !s_bDown) { s_bDown = true; s_bAt = now; s_bHome = false; }
+    else if (b && !s_bHome && now - s_bAt >= JOY_HOME_MS) { s_bHome = true; k.home = true; if (g_ballTrace) Serial.println("[keys] B held: home"); }
+    else if (!b && s_bDown) {
+        s_bDown = false;
+        if (!s_bHome && now - s_bAt >= JOY_DEBOUNCE_MS) { k.back = true; if (g_ballTrace) Serial.println("[keys] B: back"); }
+    }
+    return k;
+}
 #elif SQW_TRACKBALL
 // The T-Deck's trackball: four hall sensors round the ball, one line each
 // (up GPIO3, down 15, left 1, right 2: LilyGo's utilities.h), each toggling
 // as the ball rolls that way, and the ball itself a button on GPIO0 (BOOT,
 // LOW while pressed). Every edge is counted in an interrupt; a few edges the
-// same way make one step of the cursor: down and right to the next stop, up
-// and left to the one before, as the Cardputer's arrows do. The press is the
+// same way make one step of the cursor, to the stop that way on the screen
+// (SmallKeys::dir). Up/down and left/right are counted apart, and a step one
+// way throws away what the other had: a roll down that wobbles left on the
+// way is still a roll down (on the bench, 2026-11-30, one or two sideways
+// edges in every few were pulling a straight roll back a stop). The press is the
 // press at the cursor, held as long as the ball is, so a long press is still
 // one. With the cursor hidden, the first roll or press only shows it. The
 // keyboard's Backspace, off a text screen, is BACK (tdeckKey, below).
@@ -1415,13 +1732,17 @@ static void IRAM_ATTR tbIsrRight() { s_tbEdges[3]++; }
 volatile uint8_t g_ballEdgesPerStep = 4;   // TBALL n on the console
 volatile bool    g_ballTrace = false;      // TBALL: print the edges as they come
 static uint16_t s_tbSeen[4];
-static int16_t  s_tbAcc = 0;               // edges towards the next stop (+) or the last (-), not yet a step
+static int16_t  s_tbAccV = 0, s_tbAccH = 0;   // edges down (+) / up (-), right (+) / left (-), not yet a step
 static uint32_t s_tbLastEdge = 0;
 static bool     s_tbPressRaw = false, s_tbPress = false, s_tbPressShowOnly = false;
 static uint32_t s_tbPressAt = 0;
 static bool     s_tbOk = false;
 static bool     s_tdeckBackKey = false;    // Backspace off a text screen
-static const uint32_t TB_ROLL_GAP_MS = 400;   // a pause this long starts a new roll
+// A pause this long starts a new roll. It was 400 ms, which threw a slow,
+// careful roll away a few edges at a time, so the ball seemed dead until it
+// was rolled harder. Nothing counts edges on a ball at rest (none in 90 s on
+// the bench), so the longer wait lets nothing stray in.
+static const uint32_t TB_ROLL_GAP_MS = 1000;
 static bool stickCursorShown(uint32_t now);
 static bool stickListBusy();
 #if defined(TDECK_PLUS)
@@ -1457,12 +1778,12 @@ static bool tdeckBallPending() {
     for (int i = 0; i < 4; i++) if (s_tbEdges[i] != s_tbSeen[i]) return true;
     const int step = g_ballEdgesPerStep ? g_ballEdgesPerStep : 1;
     return s_tdeckBackKey || s_tbPress || s_tbPressRaw || digitalRead(TB_PRESS) == LOW ||
-           s_tbAcc >= step || s_tbAcc <= -step;
+           abs(s_tbAccV) >= step || abs(s_tbAccH) >= step;
 }
 // Off the glass: nothing the ball did before the finger counts.
 static void tdeckBallForget() {
     for (int i = 0; i < 4; i++) s_tbSeen[i] = s_tbEdges[i];
-    s_tbAcc = 0;
+    s_tbAccV = s_tbAccH = 0;
 }
 static SmallKeys smallKeysRead() {
     SmallKeys k = {};
@@ -1476,20 +1797,30 @@ static SmallKeys smallKeysRead() {
         s_tbSeen[i] = e;
     }
     const int step = g_ballEdgesPerStep ? g_ballEdgesPerStep : 1;
-    const int fwd = d[1] + d[3], bwd = d[0] + d[2];
-    if (fwd || bwd) {
-        if (now - s_tbLastEdge > TB_ROLL_GAP_MS) s_tbAcc = 0;   // a new roll: the last one's leftovers don't count
+    if (d[0] || d[1] || d[2] || d[3]) {
+        if (now - s_tbLastEdge > TB_ROLL_GAP_MS) s_tbAccV = s_tbAccH = 0;   // a new roll: the last one's leftovers don't count
         s_tbLastEdge = now;
-        int acc = s_tbAcc + fwd - bwd;
         // A hard flick queues at most three steps, not a page of them.
-        if (acc > 3 * step) acc = 3 * step; else if (acc < -3 * step) acc = -3 * step;
-        s_tbAcc = (int16_t)acc;
-        if (g_ballTrace) Serial.printf("[ball] up %u down %u left %u right %u -> %d\n", d[0], d[1], d[2], d[3], acc);
+        const int cap = 3 * step;
+        s_tbAccV = (int16_t)constrain(s_tbAccV + (int)d[1] - (int)d[0], -cap, cap);
+        s_tbAccH = (int16_t)constrain(s_tbAccH + (int)d[3] - (int)d[2], -cap, cap);
+        if (g_ballTrace) Serial.printf("[ball] up %u down %u left %u right %u -> v %d h %d\n",
+                                       d[0], d[1], d[2], d[3], s_tbAccV, s_tbAccH);
     }
-    // One step a poll; the rest wait while a list step settles.
+    // One step a poll, along whichever way has gone further; the rest wait
+    // while a list step settles.
     if (!stickListBusy()) {
-        if (s_tbAcc >= step)       { k.next = true; s_tbAcc -= step; }
-        else if (s_tbAcc <= -step) { k.prev = true; s_tbAcc += step; }
+        const int av = abs(s_tbAccV), ah = abs(s_tbAccH);
+        if (av >= step && av >= ah) {
+            k.dir = s_tbAccV > 0 ? 2 : 1;
+            s_tbAccV += s_tbAccV > 0 ? -step : step;
+            s_tbAccH = 0;
+        } else if (ah >= step) {
+            k.dir = s_tbAccH > 0 ? 4 : 3;
+            s_tbAccH += s_tbAccH > 0 ? -step : step;
+            s_tbAccV = 0;
+        }
+        if (k.dir) { k.next = k.dir == 2 || k.dir == 4; k.prev = !k.next; }
     }
     const bool raw = digitalRead(TB_PRESS) == LOW;
     if (raw != s_tbPressRaw) { s_tbPressRaw = raw; s_tbPressAt = now; }
@@ -1504,7 +1835,7 @@ static SmallKeys smallKeysRead() {
 #if defined(TDECK_PLUS)
     // POCKET MODE: the press may be its own (held 2 s, or waking a dark
     // screen); then nothing else sees it, nor the ball rolled in the dark.
-    if (tdeckPocketBall(s_tbPress, s_tbPressAt, now)) { s_tbAcc = 0; return SmallKeys{}; }
+    if (tdeckPocketBall(s_tbPress, s_tbPressAt, now)) { s_tbAccV = s_tbAccH = 0; return SmallKeys{}; }
 #endif
     k.press = s_tbPress && !s_tbPressShowOnly;
     return k;
@@ -2067,6 +2398,30 @@ static uint8_t stickStops(StickPt* out, bool fresh = false) {
     return s_stickPtsN;
 }
 
+// The stop a key with a way to it lands on (SmallKeys::dir: 1 up, 2 down,
+// 3 left, 4 right): the nearest one that way, scored as the distance ahead
+// plus twice the distance off to the side, so the box straight above beats a
+// nearer one off to one side. Ones in a 60-degree-ish cone go first; only if
+// there are none does anything at all that way count, so no stop is left
+// out of reach. -1 when nothing is that way (the cursor stays put).
+static int stickDirStop(const StickPt* pts, uint8_t n, uint8_t from, uint8_t dir) {
+    if (from >= n || !dir) return -1;
+    const StickPt& c = pts[from];
+    int best = -1, bestWide = -1;
+    int32_t score = INT32_MAX, scoreWide = INT32_MAX;
+    for (uint8_t i = 0; i < n; i++) {
+        if (i == from) continue;
+        const int dx = pts[i].x - c.x, dy = pts[i].y - c.y;
+        const int ahead = dir == 1 ? -dy : dir == 2 ? dy : dir == 3 ? -dx : dx;
+        const int side  = abs(dir <= 2 ? dx : dy);
+        if (ahead < 8) continue;   // a row a few px off is not "that way"
+        const int32_t s = ahead + 2 * side;
+        if (side <= ahead * 2) { if (s < score) { score = s; best = i; } }
+        else if (s < scoreWide) { scoreWide = s; bestWide = i; }
+    }
+    return best >= 0 ? best : bestWide;
+}
+
 static bool stickBackPoint(StickPt& at);   // below, after the scan picker's flag
 #if defined(ESP32) && !defined(TWATCH_S3)
 static bool chargeModeOn();                 // below, with CHARGE MODE
@@ -2086,6 +2441,7 @@ static int      s_listPendId = -1;       // the edge row's id before the step
 static int16_t  s_listPendY = 0;         // ...and where it was
 static uint32_t s_listPendAt = 0;       // when the scroll was asked for
 static uint8_t  s_listPendTries = 0;
+static bool     s_listPendDir = false;   // asked for by a key with a way to it: see stickListSettle
 static const uint32_t LIST_SETTLE_MS = 150;   // several redraws: the hit tests read the last draw
 #if SQW_TRACKBALL
 static bool stickListBusy() { return s_listPend != 0; }
@@ -2108,16 +2464,21 @@ static bool stickListScroll(int delta) {
 }
 
 // Starts a list step if this press is one. False if it is an ordinary move.
-static bool stickListStep(bool down, const StickPt* pts, uint8_t n) {
+// `dir`: a key with a way to it (up or down). It still scrolls off the top
+// and bottom rows, but never jumps round the ends: from BACK, up is just the
+// row above it.
+static bool stickListStep(bool down, const StickPt* pts, uint8_t n, bool dir = false) {
     const uint8_t rows = s_stickRowsN;
     if (!stickIsList() || !rows || rows > n) return false;
     const uint8_t s = s_stickStop;
     int8_t pend = 0;
     if (down && s == rows - 1)      pend = 1;    // off the bottom row
     else if (!down && s == 0)       pend = -1;   // off the top row
+    else if (dir)                   return false;
     else if (down && s == n - 1)    pend = 2;    // past the last stop: to the top
     else if (!down && s == rows)    pend = -2;   // back from BACK: to the bottom
     if (!pend) return false;
+    s_listPendDir = dir;
     // The edge row as it is now: the hit tests follow the scroll at once,
     // so this has to be read before the list is moved.
     const StickPt& e = pts[pend > 0 ? rows - 1 : 0];
@@ -2157,6 +2518,13 @@ static bool stickListSettle(StickPt* pts, uint8_t& n) {
             return false;
         }
         s_stickStop = edge;
+    } else if (s_listPendDir && rows) {
+        // Already at its end, and the key has a way: whatever is that way
+        // from the edge row (LOG's bar or BACK below; a button above), or
+        // stay on the row.
+        const uint8_t edge = down ? rows - 1 : 0;
+        const int to = stickDirStop(pts, n, edge, down ? 2 : 1);
+        s_stickStop = to >= 0 ? (uint8_t)to : edge;
     } else {
         // The list was already at its end: on to BACK, or round to it.
         s_stickStop = down ? (rows < n ? rows : 0) : (uint8_t)(n - 1);
@@ -2326,6 +2694,13 @@ static TouchPoint stickPoll() {
         // A hidden cursor (only ever on the main screen) just reappears.
         // Everywhere else every press moves.
         if (!stickCursorShown(now)) {
+        } else if (keys.dir) {
+            // The way the ball or stick went: the stop that way on the screen.
+            const bool vert = keys.dir <= 2;
+            if (!(vert && stickListStep(keys.dir == 2, pts, n, true))) {
+                const int to = stickDirStop(pts, n, s_stickStop, keys.dir);
+                if (to >= 0) s_stickStop = (uint8_t)to;
+            }
         } else if (!stickListStep(keys.next, pts, n)) {
             s_stickStop = (uint8_t)((s_stickStop + (keys.next ? 1 : n - 1)) % n);
         }
@@ -2816,9 +3191,9 @@ static bool readTouchRaw(int16_t& a, int16_t& b) {
     a = (int16_t)x; b = (int16_t)y;
     return true;
 #elif defined(TAB5)
-    uint16_t x, y;
+    int16_t x, y;
     if (!Tab5Touch::read(x, y)) return false;
-    a = (int16_t)x; b = (int16_t)y;
+    a = x; b = y;
     return true;
 #elif defined(WAVESHARE_C5)
     uint16_t x, y;
@@ -2834,7 +3209,10 @@ static bool readTouchRaw(int16_t& a, int16_t& b) {
     // reject real touches. The stable press/release gate in pollTouch()
     // now handles false edges without tightening that raw coordinate test.
     return rawReadResistive(a, b);
-#elif defined(TOUCH_ON_DISPLAY_BUS) || defined(CYD35)
+#elif defined(FREENOVE_S3)
+    // No resistive fallback on FT6336-only Freenove variants.
+    return false;
+#elif defined(TOUCH_ON_DISPLAY_BUS) || defined(CYD35) || defined(CYD35R)
     return rawReadFiltered(a, b);
 #else
     return rawReadResistive(a, b);
@@ -3017,7 +3395,7 @@ static constexpr uint8_t BOOT_BUTTON_PIN = 0;
 #endif
 // POCKET MODE: the boards with a button for it. The T-Deck uses its
 // trackball, held 2 s (tdeckPocketBall).
-#if defined(TWATCH_S3) || SQW_BOOT_BTN || defined(TDECK_PLUS)
+#if defined(TWATCH_S3) || SQW_BOOT_BTN || defined(TDECK_PLUS) || defined(MEOWKIT)   // the MeowKit: its power button's short press
 #define SQW_POCKET 1
 #else
 #define SQW_POCKET 0
@@ -3051,6 +3429,8 @@ static const uint32_t POCKET_NOTE_MS = 4000;
 static const char* const POCKET_HOW = "Press the crown to wake";
 #elif defined(TDECK_PLUS)
 static const char* const POCKET_HOW = "Press the trackball to wake";
+#elif defined(MEOWKIT)
+static const char* const POCKET_HOW = "Press the power button to wake";
 #else
 static const char* const POCKET_HOW = "Press BOOT again to wake";
 #endif
@@ -3164,6 +3544,9 @@ static void applyBrightness() {
     if (s_crownDark && s_screenDimmed) duty = 0;   // POCKET MODE is OFF, whatever DIM LEVEL says
     tdeckBacklight(duty);   // a stepped driver chip, not a PWM pin
 #else
+#if SQW_BOOT_BTN || defined(MEOWKIT)
+    if (s_crownDark && s_screenDimmed) duty = 0;   // the button turns it OFF, whatever DIM LEVEL says
+#endif
     ledcWrite(BL_CH_ORIG, duty);
     ledcWrite(BL_CH_CAP,  duty);
     ledcWrite(BL_CH_AWOK, duty);
@@ -3364,11 +3747,53 @@ static const Detection* freshCatch(uint32_t now) {
 #if defined(TWATCH_S3)
 static bool twatchStill();
 #endif
+// BUSY HERE: after a run of cards in a crowded place, the home screen gets a
+// breather before the next automatic card. A new device every six seconds
+// used to keep the card up for good: each catch joined the line behind the
+// card on screen, so the line never emptied. Catches in the breather (and
+// any the line had no room for) are in the LOG; a toast counts them when it
+// ends. Set by leaveAlert() only when the run that ended was busy, so a
+// quiet street never sees it.
+static const uint32_t ALERT_BREATHER_MS = 15000;
+static uint32_t s_breatherUntil = 0;   // 0 = none
+static uint16_t s_alertHeld     = 0;   // caught, gated in, never shown as a card
+static bool alertBreathing(uint32_t now) {
+    return s_breatherUntil && (int32_t)(s_breatherUntil - now) > 0;
+}
+// A catch that passed every gate but gets no card of its own: counted for the
+// toast, and the squad still hears about the serious ones -- held is not the
+// same as not worth saying.
+static void holdCatch(const Detection& d) {
+    s_alertHeld++;
+#if SQUACH_MESH
+    if (&d == engine.latest() && engine.latestIsNew())
+        MeshTalk::noteCatch((uint8_t)d.type, d.rssi, d.mac, millis());
+#else
+    (void)d;
+#endif
+}
 static bool alertMayInterrupt(const Detection& d) {
 #if SQW_DEVTOOLS
     if (g_devQuiet) return false;   // QUIET on the console: no alert takes the screen
 #endif
     const bool exempt = engine.isWatched(d.mac, true) || engine.isWatched(d.mac, false);
+#if defined(TWATCH_S3)
+    // TAGS + RINGS: logged, never announced. A day's wear was 50 screen
+    // wakes an hour on the drive home, 52 of 83 sightings AirTags from 42
+    // different passing cars, and 126 of 256 at work from twelve Rings.
+    if (!exempt && Settings::quietTrackers()) {
+        switch (d.type) {
+            case DetectionType::AIRTAG: case DetectionType::TILE: case DetectionType::SAMSUNG_TAG:
+            case DetectionType::GOOGLE_TAG: case DetectionType::RING:
+                return false;
+            default: break;
+        }
+    }
+#endif
+    // The breather: held before AUTO SNOOZE counts it, so a device that was
+    // never shown does not spend one of its cards -- and before a flood's one
+    // announcement, which is then still there to be made when it ends.
+    if (!exempt && alertBreathing(millis())) { holdCatch(d); return false; }
     // A flood of fake tags of this type: one alert says so, and the rest are
     // logged without interrupting until it has been quiet five minutes. See
     // spam_watch.h. A device you asked to WATCH still always gets through.
@@ -3470,7 +3895,7 @@ static bool    s_confirmArmed = false;
 // The compiled-in ranges are a 2.8" board's. Anywhere else -- the digitisers
 // on the display's own bus -- they put taps nowhere near the finger, so a
 // board with nothing better has no SKIP to offer.
-#if defined(TOUCH_SHARES_DISPLAY_BUS) || defined(CYD35) || defined(SQW_S3)
+#if (defined(TOUCH_SHARES_DISPLAY_BUS) || defined(CYD35) || defined(CYD35R) || defined(SQW_S3)) && !defined(MEOWKIT)   // the MeowKit's touch is the panel's pixels
 static const bool DEFAULT_TOUCH_USABLE = false;
 #else
 static const bool DEFAULT_TOUCH_USABLE = true;
@@ -3502,6 +3927,186 @@ static void runTouchCalibration() {
     // than the screen timeout came back to a screen already dimmed.
     lastTouch = millis();
 }
+
+#if defined(TAB5)
+// ---- Tab5 SCREEN CHECK -------------------------------------------------------
+// A user's Tab5 (2026-11-28) showed our picture upside down where M5Stack's
+// own firmware is upright, and its taps did nothing useful; ours, an ST7123
+// unit, is upright and lines up. M5Stack ships three panels and touch chips
+// in the Tab5, and we only have the one, so this asks the unit itself:
+//   1. TAP THE BOX. A tap inside it means the touch already lines up; one
+//      anywhere else runs the five-target touch calibration, which fits any
+//      mapping the chip has, swapped or mirrored axes included.
+//   2. Is this text the right way up? NO turns the picture and the touch
+//      half a turn together (Tab5Panel::setFlip), and asks again.
+// Runs once on first boot (Settings::tab5Checked()) and from SETTINGS >
+// SCREEN CHECK. The bottom line shows what M5GFX found and, after a tap, the
+// reading: one photo of it says which unit this is and what its touch reads.
+static void t5Text(const char* s, int y, uint8_t size, uint16_t col) {
+    tft.setTextFont(1);
+    tft.setTextSize(size);
+    // No background colour: TFT_eSPI draws size-1 text with one through its
+    // bus macros, which skip Tab5TFT; without one it goes through drawPixel.
+    tft.setTextColor(col);
+    tft.setCursor((tft.width() - tft.textWidth(s)) / 2, y);
+    tft.print(s);
+}
+
+static void t5Button(int x, int y, int w, int h, const char* label, uint16_t col) {
+    tft.drawRoundRect(x, y, w, h, 10, col);
+    tft.drawRoundRect(x + 1, y + 1, w - 2, h - 2, 9, col);
+    tft.drawRoundRect(x + 2, y + 2, w - 4, h - 4, 8, col);
+    tft.setTextFont(1);
+    tft.setTextSize(3);
+    tft.setTextColor(col);
+    tft.setCursor(x + (w - tft.textWidth(label)) / 2, y + (h - 24) / 2);
+    tft.print(label);
+}
+
+static void t5Info(const char* reading) {
+    char line[80];
+    snprintf(line, sizeof line, "SCREEN %s  TOUCH %s  CHIP %s%s",
+             Tab5Panel::panelName(), Tab5Panel::touchName(), Tab5Panel::chipRev(),
+             Tab5Panel::flipped() ? "  FLIPPED" : "");
+    tft.fillRect(0, tft.height() - 34, tft.width(), 34, Theme::BG);
+    t5Text(line, tft.height() - 14, 1, Theme::CYAN);
+    if (reading && *reading) t5Text(reading, tft.height() - 30, 1, Theme::WHITE);
+}
+
+// Waits for a tap and where it landed on the screen, through the touch
+// mapping in use. False after timeoutMs with nothing.
+static bool t5WaitTap(uint32_t timeoutMs, float& sx, float& sy, int16_t& ra, int16_t& rb) {
+    int16_t a, b;
+    uint32_t t0 = millis();
+    while (readTouchRaw(a, b) && millis() - t0 < 3000) delay(10);   // the last finger off first
+    t0 = millis();
+    while (!readTouchRaw(a, b)) {
+        if (millis() - t0 > timeoutMs) return false;
+        delay(10);
+    }
+    delay(60);   // a moment in, where a capacitive reading has settled
+    int16_t a2, b2;
+    if (readTouchRaw(a2, b2)) { a = a2; b = b2; }
+    ra = a; rb = b;
+    TouchFit::toScreen(s_touchFit, a, b, screenRotation, sx, sy);
+    t0 = millis();
+    while (readTouchRaw(a2, b2) && millis() - t0 < 3000) delay(10);
+    return true;
+}
+
+static void t5Mark(float sx, float sy, uint16_t col) {
+    const int x = (int)sx, y = (int)sy;
+    if (x < 0 || y < 0 || x >= tft.width() || y >= tft.height()) return;
+    tft.drawLine(x - 10, y - 10, x + 10, y + 10, col);
+    tft.drawLine(x - 10, y + 10, x + 10, y - 10, col);
+    tft.drawCircle(x, y, 12, col);
+}
+
+// The Tab5's two escape hatches (hold the screen at boot, hold the bottom
+// middle on the home screen) start over from scratch: touch calibration
+// gone, picture back the way it was built, and the SCREEN CHECK asks
+// everything again. A wrong answer to "right way up?" is then never stuck.
+static void tab5ForgetScreen() {
+    TouchCal::reset();
+    Settings::resetTab5Check();
+    Tab5Panel::setFlip(false);
+    Tab5Blit::invalidate();
+    initTouchFit();
+    Serial.println("[tab5] screen reset: calibration, flip and check forgotten");
+}
+
+static void runTab5ScreenCheck(bool fromSettings) {
+    const int w = tft.width();
+    char reading[64] = "";
+    auto done = [&]() {
+        tft.fillScreen(Theme::BG);
+        Tab5Blit::invalidate();
+        FramePush::invalidate();
+        lastTouch = millis();
+    };
+    Serial.printf("[tab5] SCREEN CHECK (%s): screen %s, touch %s, chip %s, %s\n",
+                  fromSettings ? "settings" : "first boot", Tab5Panel::panelName(),
+                  Tab5Panel::touchName(), Tab5Panel::chipRev(), Tab5Panel::flipped() ? "flipped" : "not flipped");
+
+    // 1. Does a tap land where it is aimed?
+    bool touchOk = false;
+    for (int round = 0; round < 3 && !touchOk; round++) {
+        tft.fillScreen(Theme::BG);
+        t5Text("SCREEN CHECK", 20, 3, Theme::CYAN);
+        t5Text(round ? "Once more: tap the box." : "Tap inside the box.", 56, 2, Theme::WHITE);
+        const int bx = 70, by = 110, bw = 190, bh = 120;
+        t5Button(bx, by, bw, bh, "TAP HERE", Theme::GREEN);
+        t5Text("No tap for 30 s: carries on", 250, 1, Theme::WHITE);
+        t5Info(reading);
+        float sx, sy; int16_t ra, rb;
+        if (!t5WaitTap(30000, sx, sy, ra, rb)) {
+            Serial.println("[tab5] screen check: no tap in 30 s, asking again next boot");
+            done();
+            return;
+        }
+        touchOk = sx >= bx - 30 && sx < bx + bw + 30 && sy >= by - 30 && sy < by + bh + 30;
+        snprintf(reading, sizeof reading, "TAP READ %d,%d  LANDED %d,%d  %s",
+                 (int)ra, (int)rb, (int)sx, (int)sy, touchOk ? "OK" : "OFF");
+        Serial.printf("[tab5] screen check tap: raw %d,%d -> screen %.0f,%.0f (%s)\n",
+                      (int)ra, (int)rb, sx, sy, touchOk ? "in the box" : "missed");
+        t5Mark(sx, sy, touchOk ? Theme::GREEN : Theme::AMBER);
+        t5Info(reading);
+        delay(1200);
+        if (!touchOk && round < 2) {
+            tft.fillScreen(Theme::BG);
+            t5Text("TOUCH IS OFF", 110, 3, Theme::AMBER);
+            t5Text("Next: tap each target as it shows.", 160, 2, Theme::WHITE);
+            t5Info(reading);
+            delay(2500);
+            runTouchCalibration();
+        }
+    }
+    if (!touchOk) {
+        tft.fillScreen(Theme::BG);
+        t5Text("TOUCH STILL OFF", 110, 3, Theme::AMBER);
+        t5Text("A photo of this screen helps.", 160, 2, Theme::WHITE);
+        t5Info(reading);
+        Serial.println("[tab5] screen check: touch still off, asking again next boot");
+        delay(8000);
+        done();
+        return;
+    }
+
+    // 2. Which way up is the picture?
+    for (int q = 0; q < 6; q++) {
+        tft.fillScreen(Theme::BG);
+        t5Text("SCREEN CHECK", 20, 3, Theme::CYAN);
+        t5Text(q ? "And now? Right way up?" : "Is this text the right way up?", 70, 2, Theme::WHITE);
+        const int yb = 140, hb = 90, wb = 250;
+        t5Button(40, yb, wb, hb, "YES", Theme::GREEN);
+        t5Button(w - 40 - wb, yb, wb, hb, "NO, FLIP", Theme::AMBER);
+        t5Info(reading);
+        float sx, sy; int16_t ra, rb;
+        if (!t5WaitTap(30000, sx, sy, ra, rb)) {
+            Serial.println("[tab5] screen check: no answer, asking again next boot");
+            done();
+            return;
+        }
+        if (sy < yb - 20 || sy > yb + hb + 20) continue;   // between the buttons: ask again
+        if (sx < w / 2) {
+            Settings::markTab5Checked();
+            Serial.printf("[tab5] screen check done: %s\n", Tab5Panel::flipped() ? "flipped" : "as built");
+            tft.fillScreen(Theme::BG);
+            t5Text("SCREEN SET", 130, 3, Theme::GREEN);
+            t5Text("SETTINGS > SCREEN CHECK runs this again.", 180, 1, Theme::WHITE);
+            delay(1500);
+            done();
+            return;
+        }
+        const bool flip = !Tab5Panel::flipped();
+        Tab5Panel::setFlip(flip);
+        Settings::setTab5Flip(flip);
+        Tab5Blit::invalidate();
+        Serial.printf("[tab5] screen check: picture %s\n", flip ? "flipped" : "back as built");
+    }
+    done();
+}
+#endif
 
 static void enterBoot() {
     state = AppState::BOOT;
@@ -3679,6 +4284,9 @@ static bool onRawScanScreen() {
         ;
 }
 static void enterClear() {
+#if SENSE_ARENA
+    senseArenaLeave();
+#endif
     s_fob = false;
     uiClearSetFob(false);
     if (Security::locked()) { enterLocked(); return; }
@@ -3780,7 +4388,17 @@ static uint32_t s_snoozeTapAt = 0;
 // MORE chip): the address and type, since the log row can be overwritten.
 struct QueuedCatch { uint8_t mac[6]; DetectionType type; };
 static QueuedCatch s_queue[4];
+// The card on screen came out of the pile (nextQueued), so it gets the
+// shorter ALERT_QUEUED_DISMISS_MS. Every enterAlert() clears it.
+static bool s_alertFromQueue = false;
 static uint8_t     s_queueN = 0;
+// This run of cards met a crowd: something waited in the line, was held for
+// want of room, or the run began hard on the heels of the last one (tapping a
+// card away only to have the next device's card up a second later is the same
+// crowd). Its end starts the breather (see ALERT_BREATHER_MS).
+static bool        s_runBusy = false;
+static uint32_t    s_runEndAt = 0;   // when the last automatic run closed; 0 = never
+static const uint32_t ALERT_RUN_GAP_MS = 5000;
 static bool nextQueued();
 
 // The card on screen was opened by hand (holding a LOG row), not by a catch:
@@ -3797,9 +4415,13 @@ static char s_alertSeenAt[40] = "";
 
 static void enterAlert(const Detection& d) {
     s_alertByHand = false;
+    s_alertFromQueue = false;
     s_cardFromTerminal = false;
     s_cardFromRawScan = false;
-    if (state != AppState::ALERT) s_queueN = 0;   // a fresh card starts with nothing behind it
+    if (state != AppState::ALERT) {   // a fresh card starts with nothing behind it
+        s_queueN = 0;
+        s_runBusy = s_runEndAt && (millis() - s_runEndAt) < ALERT_RUN_GAP_MS;
+    }
     s_snoozeStep = 0;
     s_backToDesk = (state == AppState::DESK) || (state == AppState::CLEAR && s_fob);
 #if SQUACH_LORA && defined(TDECK_PLUS)
@@ -3873,15 +4495,17 @@ static void enterAlert(const Detection& d) {
 }
 
 // A catch heard while a card was up: behind it, once, unless it is the card.
-static void queueCatch(const Detection& d) {
-    if (memcmp(d.mac, s_alertMac, 6) == 0 && d.type == lastAlertType) return;
+// False when the line is full (the caller holds it for the toast).
+static bool queueCatch(const Detection& d) {
+    if (memcmp(d.mac, s_alertMac, 6) == 0 && d.type == lastAlertType) return true;
     for (uint8_t i = 0; i < s_queueN; i++)
-        if (memcmp(s_queue[i].mac, d.mac, 6) == 0 && s_queue[i].type == d.type) return;
-    if (s_queueN == sizeof s_queue / sizeof s_queue[0]) return;
+        if (memcmp(s_queue[i].mac, d.mac, 6) == 0 && s_queue[i].type == d.type) return true;
+    if (s_queueN == sizeof s_queue / sizeof s_queue[0]) return false;
     memcpy(s_queue[s_queueN].mac, d.mac, 6);
     s_queue[s_queueN].type = d.type;
     s_queueN++;
     uiAlertSetQueue(s_queueN);
+    return true;
 }
 // The next waiting catch's card, if its row is still in the log. False when
 // nothing waits, so the caller goes home.
@@ -3895,11 +4519,21 @@ static bool nextQueued() {
             if (d && memcmp(d->mac, q.mac, 6) == 0 && d->type == q.type) {
                 const Detection copy = *d;
                 enterAlert(copy);
+                s_alertFromQueue = true;
                 return true;
             }
         }
     }
     return false;
+}
+// What the crowd kept off the screen: one toast, when a busy run of cards
+// ends and again when the breather does, if anything was held meanwhile.
+static void alertHeldToast() {
+    if (!s_alertHeld) return;
+    char sub[32];
+    snprintf(sub, sizeof sub, "%u more in the LOG", (unsigned)s_alertHeld);
+    Theme::showToast("BUSY HERE", sub, Theme::CYAN);
+    s_alertHeld = 0;
 }
 // Leaving the card by any route that acknowledges it: Squachy hears about
 // it, and the next waiting catch takes the screen, or the main screen does.
@@ -3917,7 +4551,18 @@ static void leaveAlert() {
         return;
     }
     squachyCatch(lastAlertType, s_alertMac, lastAlertHits, lastAlertRssi, lastAlertConf);
-    if (!nextQueued()) enterClear();
+    if (nextQueued()) return;
+    // The run is over. A busy one buys the home screen its breather, and the
+    // toast says what did not get a card.
+    s_runEndAt = millis();
+    if (!s_runEndAt) s_runEndAt = 1;
+    if (s_runBusy) {
+        s_runBusy = false;
+        s_breatherUntil = millis() + ALERT_BREATHER_MS;
+        if (!s_breatherUntil) s_breatherUntil = 1;
+    }
+    enterClear();
+    alertHeldToast();
 }
 
 // Holding a LOG row: that device's full card -- the trail, its owner state,
@@ -4021,6 +4666,12 @@ static void enterRawScan(bool isBle) {
 }
 
 static void enterSettings() {
+#if SENSE_ARENA
+    senseArenaLeave();
+#endif
+#if defined(SQW_SMALL)
+    if (state == AppState::CLEAR) Squachy::noteSettingsOpened();   // C1iPPY's unlock on these boards
+#endif
     restoreFrameBuffer();   // lent to a download that did not end in a restart
     Settings::deskActive(false);
     Theme::releaseClockBackdrop();
@@ -4431,6 +5082,9 @@ static void myAlertsTyped(WifiPassResult r) {
 }
 
 static void enterWifiAdd() {
+#if SENSE_ARENA
+    senseArenaLeave();
+#endif
     state = AppState::WIFI_ADD;
     transitionStart = millis();
     engine.startRawWifiScan();
@@ -4569,6 +5223,9 @@ static void startPinFlow(PinFlow f, const char* prompt = nullptr) {
 }
 
 static void enterLocked() {
+#if SENSE_ARENA
+    senseArenaLeave();
+#endif
     Settings::deskActive(false);
     state = AppState::LOCKED;
     transitionStart = millis();
@@ -4907,6 +5564,47 @@ static void twatchPowerUp() {
 }
 #endif
 
+#if defined(STICKS3)
+// The StickS3's M5PM1 power chip, on I2C SDA 47 / SCL 48 at 0x6E. Its GPIO2
+// switches the rail the panel runs from ("L3B"), and it is off until asked
+// for -- the same writes M5GFX makes before it touches the screen.
+static bool pm1Bit(uint8_t reg, uint8_t mask, bool on) {
+    Wire.beginTransmission(0x6E);
+    Wire.write(reg);
+    if (Wire.endTransmission(false) != 0 || Wire.requestFrom(0x6E, 1) != 1) return false;
+    uint8_t v = Wire.read();
+    v = on ? (uint8_t)(v | mask) : (uint8_t)(v & ~mask);
+    Wire.beginTransmission(0x6E);
+    Wire.write(reg); Wire.write(v);
+    return Wire.endTransmission() == 0;
+}
+static void sticksPowerUp() {
+    Wire.begin(47, 48, 100000);
+    bool ok = pm1Bit(0x16, 1 << 2, false);    // GPIO2: plain GPIO
+    ok = pm1Bit(0x10, 1 << 2, true)  && ok;   // an output
+    ok = pm1Bit(0x13, 1 << 2, false) && ok;   // push-pull
+    ok = pm1Bit(0x11, 1 << 2, true)  && ok;   // high: panel rail on
+    // GPIO3 enables the speaker's amplifier. Left as it powers up, the amp
+    // runs with nothing playing and hisses the board's own noise out of the
+    // speaker; M5's library drives it low at boot, and so does this.
+    ok = pm1Bit(0x16, 1 << 3, false) && ok;   // GPIO3: plain GPIO
+    ok = pm1Bit(0x10, 1 << 3, true)  && ok;   // an output
+    ok = pm1Bit(0x13, 1 << 3, false) && ok;   // push-pull
+    ok = pm1Bit(0x11, 1 << 3, false) && ok;   // low: amplifier off
+    // No I2C idle sleep: the chip stays powered through a shutdown, and one
+    // left asleep stops answering.
+    Wire.beginTransmission(0x6E);
+    Wire.write(0x09); Wire.write(0x00);
+    ok = Wire.endTransmission() == 0 && ok;
+    delay(100);
+    Serial.printf("[pmu] M5PM1 %s: panel rail on, speaker amp off\n", ok ? "answered" : "DID NOT ANSWER");
+}
+#endif
+
+#if defined(MEOWKIT)
+// The SYSTEM page's BATTERY row, from the AXP173 (meowkit_board.cpp).
+void boardBatteryLine(char* out, size_t n) { MeowKit::batteryLine(out, n); }
+#endif
 #if defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(TDECK_PLUS) || defined(CYD40) || defined(E32R28T)
 // 1-cell LiPo through the board's 2:1 voltage divider.
 // Freenove S3: GPIO9. CYD40 E32R40T: BAT_ADC on GPIO34.
@@ -6107,6 +6805,10 @@ void setup() {
 #endif
     delay(200);
     Serial.println();
+#if defined(MEOWKIT)
+    // Before anything opens NVS: the maker's leftovers out, once.
+    MeowKit::firstInstallClean();
+#endif
     printBootBanner();
 #if defined(TWATCH_S3)
     twatchPowerUp();
@@ -6115,7 +6817,29 @@ void setup() {
 #if defined(E32R28T)
     uiClearSetBatterySource(e32r28tBattery);
 #endif
-#if defined(CYD35)
+#if defined(STICKS3)
+    sticksPowerUp();
+#endif
+#if defined(TDECK_PLUS)
+    tdeckPowerUp();
+#endif
+#if defined(MEOWKIT)
+    // The rails, then the expander that holds the panel's reset and chip
+    // select: nothing on the SPI bus answers until this has run.
+    if (!MeowKit::begin()) Serial.println("[meowkit] board bring-up FAILED: expect no picture");
+    MeowKit::scanBus();
+#endif
+#if defined(CYD35) || defined(NM_CYD_C5)
+    // On the NM-CYD-C5 this answers a specific open question rather than a
+    // general one. Its bootloader prints
+    //   E MSPI Timing: Failed to allocate dummy cacheline for PSRAM memory barrier!
+    // on every boot. That is arduino-esp32 issue #12587, open since 2026-05-12
+    // and not caused by anything here, and the reporter says PSRAM works
+    // anyway -- so this line is how THIS board says whether it does, rather
+    // than the project taking a stranger's word for it. Nothing in the
+    // firmware asks for PSRAM on a CYD, so the answer is informational
+    // either way.
+    //
     // One-time diagnostic: is PSRAM actually present on this unit? The
     // "no PSRAM" conclusion driving the no-full-framebuffer tradeoff
     // (see `frame`'s declaration up top) was from an earlier pass --
@@ -6190,6 +6914,12 @@ void setup() {
 #endif
 
     tft.init();
+#if defined(MEOWKIT)
+    // The bus is up now: select the panel and set it up again, so a clean
+    // init is the first thing it hears (see MeowKit::panelSelect()).
+    MeowKit::panelSelect();
+    tft.init();
+#endif
 #if SQW_BOOT_POWEROFF
     bootStage(1);
 #endif
@@ -6227,12 +6957,21 @@ void setup() {
     // orientation (see screenRotation's own comment above) -- only
     // boards that can actually rotate restore a saved orientation.
     screenRotation = Settings::rotation();
+#elif defined(SQW_FIXED_LANDSCAPE)
+    // The Tab5 and the CrowPanel 7: always 0, whatever was saved (see
+    // SQW_FIXED_LANDSCAPE). At 0 the touch fit is a plain divide by the
+    // panel scale; at 1 it turned already-landscape readings again.
+    screenRotation = 0;
 #endif
     // Landscape (320 wide × 240 tall) — the CYD's natural orientation
     // with the ST7789 driver. The 0xC2 unlock that was here was for
     // ST7796U and will lock up an ST7789 panel; do not re-add it unless
     // we confirm the panel is actually ST7796.
     tft.setRotation(screenRotation);
+#if defined(TAB5)
+    // Half a turn round if the SCREEN CHECK said so, before the first frame.
+    Tab5Panel::setFlip(Settings::tab5Flip());
+#endif
     {
         // The short side decides it, so it holds in every rotation.
         const int sw = tft.width(), sh = tft.height();
@@ -6279,8 +7018,18 @@ void setup() {
 #elif defined(SQW_S3)
     // One backlight, GPIO45, on the first channel. The CYD pins below are
     // flash/PSRAM lines and the power chip's interrupt on an S3.
+#if defined(MEOWKIT)
+    // Active low: the same channel, with the pin's output inverted.
+    MeowKit::backlightAttach(BL_CH_ORIG);
+#else
+#if defined(STICKS3)
+    // 256 Hz, as M5's own library runs it: at 5 kHz the StickS3 whined.
+    ledcSetup(BL_CH_ORIG, 256, 8);
+#else
     ledcSetup(BL_CH_ORIG, 5000, 8);
+#endif
     ledcAttachPin(BL_PIN_S3, BL_CH_ORIG);
+#endif
 #elif defined(WAVESHARE_C5)
     // No LEDC: the backlight is the CH32 helper's PWM (WsC5::setBacklight).
 #elif defined(NM_CYD_C5) && !defined(WS_C5_35)
@@ -6510,6 +7259,21 @@ void setup() {
     usingCapTouch = Gt911::begin();
     Serial.println(usingCapTouch ? "GT911 capacitive touch answered."
                                  : "GT911 did not answer; no touch.");
+#elif defined(MEOWKIT)
+    // The MeowKit's FT6336, on the shared I2C bus (SDA 1 / SCL 2) at 0x38.
+    // Its reset is the expander's IO6, already released by MeowKit::begin(),
+    // so CapTouch gets no reset pin. 100 kHz: the bus is shared with the
+    // power chip, the expander and the codec, and that is the maker's rate.
+    CapTouch::begin(MeowKit::PIN_SDA, MeowKit::PIN_SCL, -1, 0x38, 100000);
+    usingCapTouch = CapTouch::probe();
+    Serial.println(usingCapTouch ? "MeowKit -- FT6336 capacitive touch answered."
+                                 : "MeowKit -- FT6336 did not answer; no touch.");
+    { char b[20]; MeowKit::batteryLine(b, sizeof b); Serial.printf("[batt] %s (AXP173)\n", b); }
+    uiClearSetBatterySource(MeowKit::battery);
+    Sound::begin();                       // the ES8311, on the same bus
+#if SQW_TRACKBALL
+    tdeckBallBegin();                     // the joystick and A/B: a cursor beside the touch panel
+#endif
 #elif defined(TDECK_PLUS)
     // The T-Deck's GT911, on I2C SDA 18 / SCL 8 (the keyboard's bus too), INT
     // on 16, no reset line. Raw panel pixels in the panel's own frame, so the
@@ -6571,10 +7335,13 @@ void setup() {
     CapTouch::begin(16, 15, 18, 0x38);
     usingCapTouch = CapTouch::probe();
     Serial.println(usingCapTouch ? "Freenove S3 -- FT6336 capacitive touch answered."
-                                 : "Freenove S3 -- FT6336 did not answer; no touch (FNK0104A?).");
+                                 : "Freenove S3 -- FT6336 did not answer; no touch (FNK0104A / ES3N28P?).");
     { char b[16]; boardBatteryLine(b, sizeof b); Serial.printf("[batt] %s (raw GPIO%d %u mV)\n", b, BOARD_BAT_ADC, (unsigned)analogReadMilliVolts(BOARD_BAT_ADC)); }
     uiClearSetBatterySource(boardBatteryState);
     Sound::begin();                       // the codec is on the touch bus, now up
+#if SQW_TRACKBALL
+    tdeckBallBegin();                     // ES3N28P: BOOT drives the key cursor
+#endif
 #elif defined(WAVESHARE_C5)
     // The CST3530, on the helper chip's I2C bus (already up from
     // WsC5::begin()), reset through the helper's EXIO0. Units are the panel's
@@ -6633,13 +7400,15 @@ void setup() {
         uint32_t windowStart = millis();
         while (millis() - windowStart < 1200) {
             int16_t a, b;
-#if defined(CROWPANEL7) || defined(CYD32C) || defined(CYD35C) || defined(SQW_SMALL) || defined(FREENOVE_S3_35) || defined(TDECK_PLUS) || defined(TAB5) || defined(WAVESHARE_C5) || defined(WS_C5_35)
+#if defined(CROWPANEL7) || defined(CYD32C) || defined(CYD35C) || defined(SQW_SMALL) || defined(FREENOVE_S3_35) || defined(TDECK_PLUS) || defined(TAB5) || defined(WAVESHARE_C5) || defined(WS_C5_35) || defined(FREENOVE_S3)
             // The GT911 (and the ST77922's touch, and the Waveshare C5's
             // FT6336) is neither of the two below; the two-way dispatch polled
             // a capacitive controller that is not on this bus, a hundred bus
             // errors a boot. For WS_C5_35 that was the boot Error-259 flood:
             // rawReadCap() hits the generic CapTouch (addr 0x15, never begun,
             // no C5 per-read fix); readTouchRaw() routes to WsTouch with it.
+            // The Freenove 2.8" with no FT6336 (FNK0104A, ES3N28P) has no
+            // XPT2046 either: readTouchRaw() says nothing touched.
             bool down = readTouchRaw(a, b);
 #else
             bool down = usingCapTouch ? rawReadCap(a, b) : rawReadResistive(a, b);
@@ -6647,8 +7416,12 @@ void setup() {
             if (down) {
                 if (holdStart == 0) holdStart = millis();
                 else if (millis() - holdStart > 800) {
+#if defined(TAB5)
+                    tab5ForgetScreen();   // the SCREEN CHECK below then runs again
+#else
                     TouchCal::reset();
-#if defined(TOUCH_ON_DISPLAY_BUS) || defined(CYD35)
+#endif
+#if defined(TOUCH_ON_DISPLAY_BUS) || defined(CYD35) || defined(CYD35R)
                     // TouchCal::reset() clears the Fit and the 2.8"-style
                     // calibration; these boards' old TFT_eSPI blobs live in
                     // a namespace of their own, and SKIP would bring them
@@ -6686,18 +7459,30 @@ void setup() {
     // injected against the compiled-in ranges -- a calibration screen would
     // just sit there waiting for a finger.
     initTouchFit();
-#if defined(ESP32) && !defined(CROWPANEL7)
+#if defined(ESP32) && !defined(CROWPANEL7) && !defined(SQW_SMALL) && !defined(FREENOVE_S3_35) && !defined(TAB5) && !defined(MEOWKIT)   // nothing to calibrate on a stick with no touch
+#if defined(ES3N28P)
+    // No touch panel answered: five targets nobody can tap, timing out on
+    // every boot. A touch panel that did answer still gets them.
+    if (s_calSource != CalSource::SAVED && !usingCapTouch) {
+        Serial.println("Touch: none answered -- no calibration; BOOT drives the cursor.");
+    } else
+#endif
     if (s_calSource != CalSource::SAVED) {
         Serial.println("Touch: no five-target calibration yet -- running it now.");
         runTouchCalibration();
     }
 #endif
-#if defined(CROWPANEL7)
-    // Never on first boot here. The GT911 reports panel pixels, so the
-    // compiled-in fit is already the identity and there is nothing to
-    // calibrate -- making someone tap five targets would only replace an
-    // exact mapping with a hand-aimed one. SETTINGS can still run it.
-    Serial.println("Touch: GT911 reports panel pixels; no calibration needed.");
+#if defined(CROWPANEL7) || defined(FREENOVE_S3_35) || defined(TAB5) || defined(MEOWKIT)
+    // Never on first boot here. The GT911 (and the ST77922's own touch, and
+    // the MeowKit's FT6336)
+    // reports panel pixels, so the compiled-in fit is already the identity
+    // and there is nothing to calibrate -- making someone tap five targets
+    // would only replace an exact mapping with a hand-aimed one. SETTINGS
+    // can still run it.
+    Serial.println("Touch: the panel reports pixels; no calibration needed.");
+#endif
+#if defined(TAB5)
+    if (!Settings::tab5Checked()) runTab5ScreenCheck(false);
 #endif
 
     // Seed the PRNG so the digital rain starts in a fresh-looking state
@@ -6791,6 +7576,12 @@ void setup() {
                  (unsigned)st.used_entries, (unsigned)st.free_entries,
                  s_calRanThisBoot ? "RAN this boot" : "skipped", (unsigned)s_healCount);
         Serial.printf("[boot] %s\n", g_bootRadioLine);
+    }
+#endif
+#if defined(SENSE_CYD_APP) && SENSE_NO_BLE
+    if (Settings::sensing() && senseNeedsNoBle()) {
+        s_senseNoBleBoot = true;
+        DetectionEngine::skipBleThisBoot();
     }
 #endif
     engine.init();
@@ -6963,6 +7754,11 @@ static void devShotDump(TFT_eSprite& f) {
 }
 #endif
 #endif
+#if SENSE_ARENA
+// Rows of the frame pushFrame sends: 0 is all of them. drawTwoBand sets it to
+// half while sensing has the bottom half of the buffer.
+static int32_t s_pushRows = 0;
+#endif
 static inline void pushFrame(int x, int y) {
 #if SQW_DEVTOOLS
     if (g_devShot) { g_devShot = false; devShotDump(); }
@@ -7042,6 +7838,16 @@ static inline void pushFrame(int x, int y) {
     }
     FramePush::asyncWait();                   // the ordinary push below needs the panel free
 #endif
+#if SENSE_ARENA
+    if (s_pushRows) {
+        if (!FramePush::push(tft, frame.buf(), frame.bufW(), s_pushRows, x, y)) {
+            frame.pushSprite(x, y, 0, 0, frame.bufW(), s_pushRows);
+            FramePush::invalidate();
+        }
+        s_pushAccumUs += micros() - t0;
+        return;
+    }
+#endif
     if (frame.getColorDepth() != 8 ||
         !FramePush::push(tft, frame.buf(), frame.bufW(), frame.bufH(), x, y)) {
         frame.pushSprite(x, y);
@@ -7087,6 +7893,30 @@ static inline void drawTwoBand(F&& draw) {
         pushFrame(0, halfH);
         DrawBand::all();
         frame.resetViewport();
+        return;
+    }
+#endif
+#if SENSE_ARENA
+    // HUMAN SENSING has the bottom half of the buffer (sense_arena.h): the
+    // screen is drawn the 3.5" way, twice through the top half, and each band
+    // is pushed as it is finished. loop()'s own push is skipped meanwhile.
+    if (s_senseArenaOn) {
+        const int w = frame.bufW(), halfH = frame.bufH() / 2;
+        // Laid out full size, clipped to the top half (fast_sprite.h).
+        DrawBand::set(0, halfH);
+        frame.setViewportCapped(0, 0, w, frame.bufH());
+        frame.fillRect(0, 0, w, frame.bufH(), Theme::BG);
+        draw((TFT_eSPI&)frame, true);
+        s_pushRows = halfH;
+        pushFrame(0, 0);
+        DrawBand::set(halfH, frame.bufH());
+        frame.setViewportCapped(0, -halfH, w, frame.bufH());
+        frame.fillRect(0, 0, w, frame.bufH(), Theme::BG);
+        draw((TFT_eSPI&)frame, false);
+        pushFrame(0, halfH);
+        s_pushRows = 0;
+        DrawBand::all();
+        frame.setViewportCapped(0, 0, w, frame.bufH());   // back to the top half only
         return;
     }
 #endif
@@ -7916,12 +8746,66 @@ static void chargeBacklight(uint8_t duty) {
     Tab5Panel::backlight(duty);
 #elif defined(WAVESHARE_C5)
     WsC5::setBacklight(duty);
+#elif defined(TDECK_PLUS)
+    // The pulse-counting driver, not a PWM channel: the ledcWrite()s below
+    // reached nothing here, so CHARGE MODE never dimmed or darkened a T-Deck.
+    tdeckBacklight(duty);
 #else
     ledcWrite(BL_CH_ORIG, duty);
     ledcWrite(BL_CH_CAP,  duty);
     ledcWrite(BL_CH_AWOK, duty);
 #endif
 }
+
+// The boards that read their cell through a divider (BOARD_BAT_ADC) show its
+// voltage under the time, refreshed every second while the screen is lit, so
+// the charge can be watched climbing and "full" seen rather than guessed.
+// Only the voltage: it is the one thing measured, and on the cable the charge
+// current lifts it, so a percentage read off it would run high.
+#if defined(BOARD_BAT_ADC)
+#define CHARGE_VOLTS 1
+#else
+#define CHARGE_VOLTS 0
+#endif
+
+#if CHARGE_VOLTS
+// Just the battery row, so the lit screen can refresh it without clearing
+// and redrawing the rest: TERMINAL MODE's four-segment cell at twice the size,
+// then the voltage. The segments come from the voltage table, so on the cable
+// they read a little high like everything else here; the voltage beside them
+// is the measured number. Red under 20%. No charging animation: with no
+// charger line, "charging" would be a guess.
+static uint32_t s_chargeVoltsAt = 0;
+static void chargeDrawVolts(uint32_t now, int w, int h) {
+    s_chargeVoltsAt = now;
+    const uint16_t mv = boardBatteryMv();
+    PANEL.fillRect(0, h / 2 - 10, w, 20, TFT_BLACK);
+    PANEL.setTextSize(2);
+    if (mv < 2500) {
+        PANEL.setTextDatum(MC_DATUM);
+        PANEL.setTextColor(Theme::GREEN, TFT_BLACK);
+        PANEL.drawString("Battery: none", w / 2, h / 2);
+        PANEL.setTextDatum(TL_DATUM);
+        return;
+    }
+    const uint8_t pct = boardBatteryPct(mv);
+    const uint16_t c = pct < 20 ? Theme::RED : Theme::GREEN;
+    char v[8];
+    snprintf(v, sizeof v, "%u.%02uV", (unsigned)(mv / 1000), (unsigned)(mv % 1000 / 10));
+    const int cw = 38, ch = 14, nub = 2, gap = 8;
+    const int x = (w - (cw + nub + gap + (int)strlen(v) * 12)) / 2, y = h / 2 - ch / 2;
+    PANEL.drawRect(x, y, cw, ch, c);                       // the cell, two pixels thick
+    PANEL.drawRect(x + 1, y + 1, cw - 2, ch - 2, c);
+    PANEL.fillRect(x + cw, y + 4, nub, 6, c);              // its nub
+    const int lit = (pct + 24) / 25;                       // 1..4 for anything above 0
+    for (int k = 0; k < 4; k++)
+        PANEL.fillRect(x + 4 + k * 8, y + 4, 6, 6, k < lit ? c : Theme::blend(TFT_BLACK, TFT_WHITE, 60));
+    PANEL.setTextDatum(ML_DATUM);
+    PANEL.setTextColor(c, TFT_BLACK);
+    PANEL.drawString(v, x + cw + nub + gap, h / 2);
+    PANEL.setTextDatum(TL_DATUM);
+}
+#endif
 
 static void chargeDraw(uint32_t now) {
     s_chargeDrawnAt = now;
@@ -7956,25 +8840,37 @@ static void chargeDraw(uint32_t now) {
     panelShow();
     return;
 #endif
+#if CHARGE_VOLTS
+    const int up = 14, down = 14;             // room for the battery row between
+#else
+    const int up = 0, down = 0;
+#endif
     PANEL.setTextColor(Theme::CYAN, TFT_BLACK);
     PANEL.setTextSize(3);
-    PANEL.drawString("CHARGE MODE", w / 2, h / 2 - 50);
+    PANEL.drawString("CHARGE MODE", w / 2, h / 2 - 50 - up);
     PANEL.setTextColor(TFT_WHITE, TFT_BLACK);
     PANEL.setTextSize(2);
     snprintf(line, sizeof line, "Charging %luh %02lum", (unsigned long)(mins / 60), (unsigned long)(mins % 60));
-    PANEL.drawString(line, w / 2, h / 2 - 10);
+    PANEL.drawString(line, w / 2, h / 2 - 10 - up);
     PANEL.setTextSize(1);
     PANEL.setTextColor(Theme::blend(TFT_BLACK, TFT_WHITE, 170), TFT_BLACK);
     // Two lines, not one: at size 1 the sentence was 324 px, wider than a
     // portrait 240 px screen (and a landscape 320), and lost "Radios" and
     // "faster." off its ends.
-    PANEL.drawString("Radios and screen are off", w / 2, h / 2 + 20);
-    PANEL.drawString("so the battery fills faster.", w / 2, h / 2 + 32);
-    PANEL.drawString("About 4-6 hours from empty.", w / 2, h / 2 + 46);
+    PANEL.drawString("Radios and screen are off", w / 2, h / 2 + 20 + down);
+    PANEL.drawString("so the battery fills faster.", w / 2, h / 2 + 32 + down);
+#if CHARGE_VOLTS
+    PANEL.drawString("Full is about 4.20V.", w / 2, h / 2 + 46 + down);
+#else
+    PANEL.drawString("About 4-6 hours from empty.", w / 2, h / 2 + 46 + down);
+#endif
     PANEL.setTextColor(Theme::GREEN, TFT_BLACK);
     PANEL.setTextSize(2);
-    PANEL.drawString("TAP TO WAKE UP", w / 2, h / 2 + 72);
+    PANEL.drawString("TAP TO WAKE UP", w / 2, h / 2 + 72 + down);
     PANEL.setTextDatum(TL_DATUM);
+#if CHARGE_VOLTS
+    chargeDrawVolts(now, w, h);
+#endif
 #if !defined(FREENOVE_S3_35)
     FramePush::busUnlock();
 #endif
@@ -8035,6 +8931,18 @@ static void chargeModeTick(uint32_t now) {
     // answer from the top of this tick put it straight back out.
     const bool litNow = s_chargeLitUntil && (int32_t)(s_chargeLitUntil - now) > 0;
     if (litNow && now - s_chargeDrawnAt > 30000) chargeDraw(now);
+#if CHARGE_VOLTS
+    else if (litNow && now - s_chargeVoltsAt >= 1000) {
+#if !defined(FREENOVE_S3_35)
+        FramePush::busLock();
+#endif
+        chargeDrawVolts(now, tft.width(), tft.height());
+#if !defined(FREENOVE_S3_35)
+        FramePush::busUnlock();
+#endif
+        panelShow();
+    }
+#endif
     if (!litNow && s_chargeLitUntil) { chargeBacklight(0); s_chargeLitUntil = 0; Serial.println("[charge] screen dark"); }
     // No light sleep here. It was tried (2026-09-29) and the chip sometimes
     // never woke from it -- the RTC watchdog reset the board after 5 h one
@@ -8240,6 +9148,11 @@ void loop() {
 #if defined(TDECK_PLUS)
     tdeckKeysTick(millis());
 #endif
+#if defined(MEOWKIT)
+    // The power button: a short press is POCKET MODE (the AXP173 turns the
+    // board off by itself on a long one).
+    if (MeowKit::powerButtonPressed(millis())) pocketPress(millis());
+#endif
     if (g_consoleCharge) { g_consoleCharge = false; if (s_chargeMode) exitChargeMode(); else s_chargeWanted = true; }
 #if SQW_BOOT_POWEROFF
     if (g_consolePowerOff) { cbdPowerOff(); }
@@ -8267,6 +9180,12 @@ void loop() {
     s_pushAccumUs = 0;
     FramePush::newFrame();
     uint32_t now = millis();
+    // The breather's end: the toast for whatever it held, on the main screen
+    // only (a card or a menu opened meanwhile leaves it for later).
+    if (s_breatherUntil && !alertBreathing(now) && state == AppState::CLEAR) {
+        s_breatherUntil = 0;
+        alertHeldToast();
+    }
 #if defined(TWATCH_S3)
     twatchCrownTick(now);
     twatchMotionTick(now);
@@ -8527,12 +9446,34 @@ void loop() {
         }
 #endif
         const bool want = state == AppState::SENSING && millis() > 8000;
+#if SENSE_NO_BLE
+        // A boot without Bluetooth that is not (or no longer) in HUMAN
+        // SENSING -- one that came up locked, say: Bluetooth back after a minute.
+        if (s_senseNoBleBoot && state != AppState::SENSING && !senseCydRunning() && millis() > 60000) {
+            Settings::setSensing(false);
+            senseRestart("with Bluetooth: not sensing");
+        }
+#endif
         if (want && !senseCydRunning()) {
+#if SENSE_NO_BLE
+            // Opening on a boot that has Bluetooth, on a board that needs it
+            // gone (#175): remember the screen and restart without it.
+            if (!s_senseNoBleBoot && senseNeedsNoBle() && DetectionEngine::bleUp()) {
+                Settings::setSensing(true);
+                senseRestart("without Bluetooth: HUMAN SENSING needs the heap");
+            }
+#endif
             // Remembered (NVS), so a board switched off in SENSING boots back
             // into it (the boot screen's exit). Cleared below
             // when the screen is left any way but a power cut.
             if (!Settings::sensing()) Settings::setSensing(true);
             engine.startUpdateRadio();
+#if SENSE_ARENA
+            if (!s_senseNoBleBoot && !psramFound() && senseArenaUsable()) {
+                senseArenaTake();
+                engine.sd().release();   // its ~14 KB back for the visit; mounted again after (below)
+            }
+#endif
             SenseStore::begin();
             char ssid[33] = "", pass[65] = "";
             // Which saved network: there is no scan here (the screen should
@@ -8562,14 +9503,52 @@ void loop() {
 #endif
             senseCydStart(ssid, pass);
             memset(pass, 0, sizeof pass);
+#if SENSE_ARENA
+        } else if (!want && (senseCydRunning() || s_senseLeftEarly)) {
+            s_senseLeftEarly = false;
+#else
         } else if (!want && senseCydRunning()) {
+#endif
             if (s_senseDark) senseWake();   // left any other way (a lock, an alert): the screen comes back
             if (Settings::sensing()) Settings::setSensing(false);
             senseCydStop();
             SenseStore::end();
+#if SENSE_ARENA
+            senseArenaGive();
+#endif
+#if SENSE_NO_BLE
+            // Bluetooth was never started this boot: the detector needs it back.
+            if (s_senseNoBleBoot) senseRestart("with Bluetooth");
+#endif
             engine.stopUpdateRadio();
+#if SENSE_ARENA
+            // Looked at once the detector has its buffers back (below).
+            if (s_senseArenaVisit) { s_senseArenaVisit = false; s_senseHeapCheckAt = millis() + 5000; }
+#endif
             Serial.println("[sense] detector back on");
         }
+#if SENSE_ARENA
+        // The WiFi join leaves ~1 KB of small lasting allocations (the
+        // network library's, there until a restart) wherever the heap had
+        // room, and on some visits that is the middle of the one big free
+        // block. Measured on the soak board 2026-12-02: 17 KB before a visit,
+        // 7-14 KB after, by luck of where they fell; under 8 KB the BLE scan
+        // gives up its active mode. Only then is leaving a restart. Five
+        // seconds on, so the sniffer and the BLE scan have their buffers back
+        // and this is the heap the detector will run on.
+        // The SD card, let go for the visit, mounts again first, as at boot:
+        // radios, then the card. Measured with it, so a mount that chops the
+        // heap counts toward the restart. Not while sensing is open again.
+        if (s_senseHeapCheckAt && (int32_t)(millis() - s_senseHeapCheckAt) >= 0 &&
+            state != AppState::SENSING && !senseCydRunning()) {
+            s_senseHeapCheckAt = 0;
+            engine.sd().resume();
+            const size_t big = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+            Serial.printf("[sense] largest free block %u after the visit\n", (unsigned)big);
+            if (big < 10240 && state != AppState::SENSING && !senseCydRunning())
+                senseRestart("to put the heap back in one piece");
+        }
+#endif
         senseCydTick();
         SenseStore::tick(now);
     }
@@ -9162,6 +10141,11 @@ void loop() {
 #if defined(CYD40)
         !(state == AppState::CLEAR && uiClearSoundHit(tp.x, tp.y)) &&
 #endif
+        // ...nor on TERMINAL MODE's windows, whose TIME heading sits inside
+        // that box: off the glyph itself (and a few px round it), a touch on
+        // a window is the window's.
+        !(state == AppState::CLEAR && Settings::boringMode() && uiTerminalWindowAt(tp.x, tp.y) &&
+          (tp.x >= Theme::TITLE_ICON_W + 4 || tp.y >= Theme::TITLE_ICON_BAND_H + 4)) &&
         (now - lastTouch) > TOUCH_DEBOUNCE_MS) {
         lastTouch = now;
         if (state == AppState::STATUS_LIGHT) {
@@ -9224,7 +10208,12 @@ void loop() {
             // LOG button opens the log the moment calibration finishes. Same
             // whole-gesture swallow the dim-wake tap uses above.
             s_swallowTouch = true;
+#if defined(TAB5)
+            tab5ForgetScreen();
+            runTab5ScreenCheck(true);
+#else
             runTouchCalibration();
+#endif
             enterClear();
         }
     } else {
@@ -10078,11 +11067,21 @@ void loop() {
 
             // Catches that arrive while a card is up are not dropped any more:
             // they wait behind it, through the same gates the main screen
-            // applies, and the chip says how many.
+            // applies, and the chip says how many. Only behind the FIRST card,
+            // though: one caught while a card from the line is up goes to the
+            // LOG, or a new device every six seconds kept the line from ever
+            // emptying and the card never closed. A WATCH target still waits.
             if (const Detection* f = freshCatch(now)) {
-                if (f->conf >= Settings::minConfidence() && !IgnoreList::silenced(f->mac) &&
-                    alertMayInterrupt(*f))
-                    queueCatch(*f);
+                if (f->conf >= Settings::minConfidence() && !IgnoreList::silenced(f->mac)) {
+                    const bool watched = engine.isWatched(f->mac, true) || engine.isWatched(f->mac, false);
+                    if (s_alertFromQueue && !watched) {
+                        holdCatch(*f);
+                        s_runBusy = true;
+                    } else if (alertMayInterrupt(*f)) {
+                        if (!queueCatch(*f)) holdCatch(*f);
+                        s_runBusy = true;
+                    }
+                }
             }
 
             // Locked: an alert is for looking at, not acting on. MORE INFO,
@@ -10184,7 +11183,13 @@ void loop() {
                     uiAlertSetWatching(engine.isWatched(s_alertMac, s_alertIsBle));
                     alertStart = now;
                 } else if (uiAlertHitQueue(tp.x, tp.y, tft.width(), tft.height())) {
-                    // +N MORE: the next waiting catch.
+                    // +N MORE skips the whole pile, not just this card: a tap
+                    // anywhere else on the card still steps to the next one.
+                    // The skipped catches are all in the LOG; the pet still
+                    // counts them.
+                    for (uint8_t i = 0; i < s_queueN; i++) Pet::noteCatch((uint8_t)s_queue[i].type);
+                    if (s_queueN) Theme::showToast("SKIPPED", "The rest are in the LOG", Theme::CYAN);
+                    s_queueN = 0;
                     leaveAlert();
                 } else if (uiAlertHitHunt(tp.x, tp.y, tft.width(), tft.height())) {
                     // Same call pair LOG's confirm panel makes. Leaving via
@@ -10207,7 +11212,8 @@ void loop() {
                 } else {
                     leaveAlert();
                 }
-            } else if ((now - alertStart) > ALERT_AUTO_DISMISS_MS && !s_alertByHand) {
+            } else if ((now - alertStart) > (s_alertFromQueue ? ALERT_QUEUED_DISMISS_MS : ALERT_AUTO_DISMISS_MS) &&
+                       !s_alertByHand) {
                 leaveAlert();   // a card opened from LOG stays until it is closed
             }
             break;
@@ -10657,7 +11663,11 @@ void loop() {
                     if (ct == SettingsConfirmTap::CONFIRM) {
                         uiSettingsSetConfirm(SettingsRow::NONE);
                         if (pending == SettingsRow::CALIBRATE) {
+#if defined(TAB5)
+                            runTab5ScreenCheck(true);
+#else
                             runTouchCalibration();
+#endif
                             enterSettings();
                         } else if (pending == SettingsRow::RESET_STATS) {
                             engine.resetLifetime();
@@ -12204,6 +13214,8 @@ void loop() {
             info.boardName = "Cardputer ADV LAB";
 #elif defined(TDECK_PLUS)
             info.boardName = "tdeck-plus LAB";
+#elif defined(MEOWKIT)
+            info.boardName = "meowkit LAB";
 #elif defined(FREENOVE_S3_35)
             info.boardName = "freenove-s3-35 BETA";
 #elif defined(FREENOVE_S3_40)
@@ -12375,7 +13387,13 @@ void loop() {
     // straight at tft and every draw this frame already landed on the
     // real screen -- pushing `frame` here would just paint stale data
     // from the sprite we stopped using back over the top of it.
+#if SENSE_ARENA
+    // Sensing pushes its own two bands (drawTwoBand); half the buffer is not
+    // a picture.
+    if (frameBufferOk && !s_senseArenaOn) {
+#else
     if (frameBufferOk) {
+#endif
         if (now - transitionStart < TRANSITION_MS) {
             Theme::drawTransitionGlitch(frame, now - transitionStart, TRANSITION_MS);
         }

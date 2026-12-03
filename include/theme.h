@@ -722,6 +722,9 @@ namespace Theme {
     // Total advance width of s at the given size, for centering —
     // same role as TFT_eSPI's textWidth().
     int bangersTextWidth(const char* s, BangersSize size);
+    // The inked box of s (x0,y0 inclusive, x1,y1 exclusive), relative to the
+    // x,y drawBangersText takes.
+    void bangersInkBox(const char* s, BangersSize size, int& x0, int& y0, int& x1, int& y1);
 
     // One LG glyph drawn at any scale, for the desk clock. Sampled rather
     // than pixel-doubled, so a digit at x1.6 keeps its curves instead of
@@ -807,6 +810,17 @@ namespace Theme {
     // The same, 80 letters to a row: running text on the large panels.
     uint8_t wrapText(TFT_eSPI& t, const char* text, int maxW,
                      char lines[][80], uint8_t maxLines);
+
+    // Draw-time scratch, 2.5 KB, shared by things that are never drawn in
+    // the same call: the INFO panel's rows, the detection card's rows, the
+    // transition glitch's row and the alert card's colour tables. Each had
+    // its own block before, 5.4 KB on a board with 37 KB free at boot.
+    // scratchClaim() hands it over and remembers who has it. A holder that
+    // keeps something in it between frames (the alert tables) asks
+    // scratchHolder() first and rebuilds when it is not them any more.
+    constexpr size_t SCRATCH_BYTES = 2560;
+    uint8_t*    scratchClaim(const void* who);
+    const void* scratchHolder();
 
     // Modal "MORE INFO" explanation panel -- shared by LOG's confirm
     // panel and ALERT's own MORE INFO button (the two screens are never
