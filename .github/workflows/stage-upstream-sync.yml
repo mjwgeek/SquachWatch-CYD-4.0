@@ -69,6 +69,66 @@ jobs:
           # These are intentionally fork-owned. Never import upstream CI or
           # replace the public key that existing CYD40 radios trust.
           git restore --source="$BASE" --staged --worktree -- .github/workflows include/ota_pubkey.h
+          # Targeted, one-time resolution of the reviewed v1.52.0 source conflicts.
+          # Never apply these rules to a different upstream revision or changed input.
+          if [ "$UPSTREAM" = "b90ea77a3f057604a2d4b11c9384bb28a00c57df" ] &&
+             [ "$(git diff --name-only --diff-filter=U)" = "$(printf '%s\n' src/clock.cpp src/main.cpp src/ui_settings.cpp)" ]; then
+            python - <<'PY'
+          import re
+          import subprocess
+          from pathlib import Path
+          
+          expected = {
+              'src/clock.cpp': ('6942194', 'f1c178b', 2),
+              'src/main.cpp': ('f78f680', '21f1bc3', 12),
+              'src/ui_settings.cpp': ('9b8655e', '95edbd1', 7),
+          }
+          pattern = re.compile(r'^<<<<<<<[^\n]*\n(.*?)^=======\n(.*?)^>>>>>>>[^\n]*\n', re.M | re.S)
+          resolved = {}
+          for name, (ours_sha, theirs_sha, count) in expected.items():
+              entries = subprocess.check_output(['git', 'ls-files', '-u', '--', name], text=True)
+              stages = {line.split()[2]: line.split()[1] for line in entries.splitlines()}
+              assert stages.get('2', '').startswith(ours_sha), (name, stages)
+              assert stages.get('3', '').startswith(theirs_sha), (name, stages)
+              src = Path(name).read_text()
+              matches = list(pattern.finditer(src))
+              assert len(matches) == count, (name, len(matches))
+              def choose(i, m):
+                  ours, theirs = m.groups()
+                  if name == 'src/main.cpp':
+                      if i == 3:
+                          # Keep the CYD40 GPIO34 divider and add the new Wio board.
+                          return ours.replace('defined(CYD40) || defined(E32R28T)\n', 'defined(CYD40) || defined(E32R28T) || defined(WIO_TRACKER_L2_PRO)\n', 1)
+                      if i == 9:
+                          # Upstream scrollbar plus fork's resistive-touch tap guard.
+                          start = '                settingsScrollGutter = (tp.x >= tft.width() - 28);\n'
+                          guard = '''                const int totalDx = tp.x - gestureStartX;
+                          const int totalDy = tp.y - gestureStartY;
+                          if (!gestureMoved && (abs(totalDx) > 5 || abs(totalDy) > 5)) {
+                              gestureMoved = true;
+                          }
+          '''
+                          anchor = '            } else if (tp.valid && gestureActive) {\n'
+                          assert theirs.count(anchor) == 1
+                          return start + theirs.replace(anchor, anchor + guard, 1)
+                  if name == 'src/ui_settings.cpp' and i in (0, 1, 3):
+                      return theirs.rstrip('\n') + ' || defined(CYD40)\n'
+                  return theirs
+              pos = 0
+              parts = []
+              for i, m in enumerate(matches):
+                  parts.extend((src[pos:m.start()], choose(i, m)))
+                  pos = m.end()
+              parts.append(src[pos:])
+              result = ''.join(parts)
+              assert not re.search(r'^(<<<<<<<|=======|>>>>>>>)', result, re.M), name
+              resolved[name] = result
+          # Write only after every file has passed the identity and hunk checks.
+          for name, result in resolved.items():
+              Path(name).write_text(result)
+          subprocess.run(['git', 'add', '--', *resolved], check=True)
+          PY
+          fi
           if test -n "$(git diff --name-only --diff-filter=U)"; then
             echo "::error::Upstream requires manual conflict resolution; master and Pages left untouched."
             git diff --name-only --diff-filter=U | tee "$RUNNER_TEMP/hosyond-conflicts.txt"
