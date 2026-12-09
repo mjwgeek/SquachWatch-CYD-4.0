@@ -116,6 +116,12 @@ jobs:
                   if name == 'src/ui_settings.cpp' and i == 2:
                       # Close the outer battery-board guard after the fork's nested CYD40 sound rows.
                       return '#endif\n' + theirs
+                  if name == 'src/ui_settings.cpp' and i == 4:
+                      # Retain fork font layout; restore only the supported stepper row.
+                      return theirs[theirs.index('            } else if (isStepperRow'):]
+                  if name == 'src/ui_settings.cpp' and i == 5:
+                      # The fork does not reserve space for a pinned font preview.
+                      return '    drawBar(t, bar);\n'
                   return theirs
               pos = 0
               parts = []
@@ -125,6 +131,22 @@ jobs:
               parts.append(src[pos:])
               result = ''.join(parts)
               assert not re.search(r'^(<<<<<<<|=======|>>>>>>>)', result, re.M), name
+              if name == 'src/ui_settings.cpp':
+                  upstream_ui = subprocess.check_output(['git', 'show', 'b90ea77a3f057604a2d4b11c9384bb28a00c57df:src/ui_settings.cpp'], text=True)
+                  first = upstream_ui.index('// ---- the stepper rows ')
+                  last = upstream_ui.index('// Fills in what a row actually shows.', first)
+                  helpers = upstream_ui[first:last]
+                  marker = '// Fills in what a row actually shows.'
+                  assert result.count(marker) == 1 and 'static bool isStepperRow(' not in result
+                  result = result.replace(marker, helpers + marker, 1)
+                  old = '\n'.join(('            label = "BRIGHT -  +";', '            snprintf(valBuf, valBufN, "%u%%", (unsigned)(Settings::brightness() * 100 / 255));', '            value = valBuf;'))
+                  assert result.count(old) == 1
+                  result = result.replace(old, '            label = "BRIGHT"; value = stepperValue(r, valBuf, valBufN);', 1)
+              if name == 'src/main.cpp':
+                  old = '\n'.join(('                        case SettingsRow::BRIGHTNESS:', '                            Settings::adjustBrightness(gestureStartX < tft.width() / 2 ? -16 : 16);', '                            applyBrightness();', '                            break;'))
+                  new = '\n'.join(('                        case SettingsRow::BRIGHTNESS: {', '                            const int d = uiSettingsStepHit(*canvas, gestureStartX, gestureStartY, tft.width(), tft.height());', '                            if (d) { Settings::adjustBrightness((int8_t)(d * 16)); applyBrightness(); }', '                            break;', '                        }'))
+                  assert result.count(old) == 1
+                  result = result.replace(old, new, 1)
               # Validate conditional-directive nesting before spending time compiling.
               depth = 0
               for lineno, line in enumerate(result.splitlines(), 1):
