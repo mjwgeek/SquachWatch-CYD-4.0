@@ -113,6 +113,9 @@ jobs:
                           return start + theirs.replace(anchor, anchor + guard, 1)
                   if name == 'src/ui_settings.cpp' and i in (0, 1, 3):
                       return theirs.rstrip('\n') + ' || defined(CYD40)\n'
+                  if name == 'src/ui_settings.cpp' and i == 2:
+                      # Close the outer battery-board guard after the fork's nested CYD40 sound rows.
+                      return '#endif\n' + theirs
                   return theirs
               pos = 0
               parts = []
@@ -122,6 +125,20 @@ jobs:
               parts.append(src[pos:])
               result = ''.join(parts)
               assert not re.search(r'^(<<<<<<<|=======|>>>>>>>)', result, re.M), name
+              # Validate conditional-directive nesting before spending time compiling.
+              depth = 0
+              for lineno, line in enumerate(result.splitlines(), 1):
+                  directive = re.match(r'^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b', line)
+                  if not directive:
+                      continue
+                  kind = directive.group(1)
+                  if kind in ('if', 'ifdef', 'ifndef'):
+                      depth += 1
+                  else:
+                      assert depth > 0, (name, lineno, kind)
+                      if kind == 'endif':
+                          depth -= 1
+              assert depth == 0, (name, 'unclosed preprocessor conditional', depth)
               resolved[name] = result
           # Write only after every file has passed the identity and hunk checks.
           for name, result in resolved.items():
