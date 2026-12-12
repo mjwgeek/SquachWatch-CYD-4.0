@@ -144,6 +144,9 @@ enum class SettingsRow : uint8_t {
 };
 
 void uiSettingsInit(TFT_eSPI& t);
+// Back from one of Settings' own screens: same page, same scroll (main.cpp
+// decides which of the two applies).
+void uiSettingsResume(TFT_eSPI& t);
 void uiSettingsTick(TFT_eSPI& t, uint32_t now, const DetectionEngine& eng);
 void uiSettingsScroll(int delta);     // positive = scroll down
 // The scroll bar down the right-hand side (only on a page longer than the
