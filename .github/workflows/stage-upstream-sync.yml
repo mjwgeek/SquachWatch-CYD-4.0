@@ -250,6 +250,25 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+          # Dec 12 upstream corner handling uses a counter hit-test whose
+          # implementation exists in the fork but whose declaration was removed.
+          # Restore only the declaration, with the existing SQUACH_MESH guard.
+          if [ "$UPSTREAM" = "c4aa20b4427f9a6bfdaf46eadf5ceb0240dfe73b" ]; then
+            python - <<'PY'
+          from pathlib import Path
+          header = Path('include/ui_clear.h')
+          src = header.read_text()
+          declaration = 'bool uiClearCounterHit(int x, int y, DetectionType& column);'
+          implementation = 'bool uiClearCounterHit(int x, int y, DetectionType& column) {'
+          assert Path('src/ui_clear.cpp').read_text().count(implementation) == 1
+          if declaration not in src:
+              anchor = 'bool uiClearWatchPillHit(int x, int y);'
+              assert src.count(anchor) == 1
+              src = src.replace(anchor, anchor + '\n// Counter tile hit-test for corner gesture arbitration.\n' + declaration, 1)
+              header.write_text(src)
+          PY
+            git add -- include/ui_clear.h
+          fi
           # Detect accidental loss of critical fork-specific integrations.
           for path in include/cyd40_user_setup.h include/board_audio.h src/board_audio.cpp \
             src/ota_wifi.cpp src/ota_core.cpp include/ota_pubkey.h \
