@@ -168,6 +168,55 @@ jobs:
           subprocess.run(['git', 'add', '--', *resolved], check=True)
           PY
           fi
+          # Dec 12: upstream adds WD_FLASH guards to two GPS UI blocks
+          # intentionally absent from the CYD40 fork. Retain the reviewed
+          # fork deletions, not the entire fork file; merge other changes.
+          if [ "$UPSTREAM" = "be9c3a060e3ce713feab647a7b819dd1ab022a0d" ] &&
+             [ "$(git diff --name-only --diff-filter=U)" = "src/main.cpp" ] &&
+             [ "$(git rev-parse :1:src/main.cpp)" = "21f1bc378fb5e3ec7ed837912da8b6126c7ca868" ] &&
+             [ "$(git rev-parse :2:src/main.cpp)" = "ade8bd74a6f703417ae468cb8ef117556a8f4b19" ] &&
+             [ "$(git rev-parse :3:src/main.cpp)" = "a6d0f2d8a4f32dcd5d9256b2957312086fd63a8b" ]; then
+            git checkout --conflict=diff3 -- src/main.cpp
+            python - <<'PY'
+          import re
+          from pathlib import Path
+          
+          path = Path('src/main.cpp')
+          src = path.read_text()
+          pattern = re.compile(r'^<<<<<<<[^\n]*\n(.*?)^\|\|\|\|\|\|\|[^\n]*\n(.*?)^=======\n(.*?)^>>>>>>>[^\n]*\n', re.M | re.S)
+          matches = list(pattern.finditer(src))
+          assert len(matches) == 2, ('unexpected conflict count', len(matches))
+          seen = set()
+          def resolve(m):
+              ours, base, theirs = m.groups()
+              if 'Needs an SD card' in base and 'WD_FLASH' in theirs:
+                  kind = 'wardrive menu'
+              elif 'info.wdFile = Wardrive::sdFileName()' in base and 'rows in flash' in theirs:
+                  kind = 'wardrive diagnostics'
+              else:
+                  raise AssertionError('unexpected GPS conflict')
+              assert kind not in seen, kind
+              seen.add(kind)
+              return ours
+          result = pattern.sub(resolve, src)
+          assert seen == {'wardrive menu', 'wardrive diagnostics'}, seen
+          assert not re.search(r'^(<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)', result, re.M)
+          depth = 0
+          for lineno, line in enumerate(result.splitlines(), 1):
+              m = re.match(r'^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b', line)
+              if not m:
+                  continue
+              if m.group(1) in ('if', 'ifdef', 'ifndef'):
+                  depth += 1
+              else:
+                  assert depth > 0, (lineno, m.group(1))
+                  if m.group(1) == 'endif':
+                      depth -= 1
+          assert depth == 0, depth
+          path.write_text(result)
+          PY
+            git add -- src/main.cpp
+          fi
           if test -n "$(git diff --name-only --diff-filter=U)"; then
             echo "::error::Upstream requires manual conflict resolution; master and Pages left untouched."
             git diff --name-only --diff-filter=U | tee "$RUNNER_TEMP/hosyond-conflicts.txt"
