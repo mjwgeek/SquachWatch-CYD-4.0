@@ -270,6 +270,7 @@ static bool     s_loraAlerts   = true;
 static uint8_t  s_loraHops     = 3;
 static bool     s_loraMsgSnd   = true;
 static bool     s_loraSaveCh   = true;
+static uint8_t  s_loraLook     = 0;   // FANCY
 static char     s_loraMtPre[16] = { 0 };   // "" = LongFast
 static char     s_loraCustom[32] = { 0 };  // "" = CUSTOM off
 static char     s_loraTxCh[2][24] = { { 0 }, { 0 } };   // [0] Meshtastic, [1] MeshCore; "" = default
@@ -283,7 +284,7 @@ static uint8_t s_soundVolume = 1;   // MED
 #endif
 static bool    s_lightMsgs   = true;
 static uint8_t s_lightIdle   = 1;    // BREATHE
-static uint8_t s_lightColor  = 0;    // THEME
+static uint8_t s_lightColor  = 0;    // THEME on RGB boards; 100% on ZLX
 static uint8_t s_lightBright = 4;    // of 7
 static bool    s_remoteUpdate = false;
 static bool    s_phraseShown  = true;
@@ -567,6 +568,12 @@ uint8_t loraHops() { return s_loraHops; }
 void cycleLoraHops() { s_loraHops = (uint8_t)(s_loraHops >= 7 ? 1 : s_loraHops + 1); s_prefs.putUChar("loraHops", s_loraHops); }
 bool loraMsgSound()       { return s_loraMsgSnd; }
 void toggleLoraMsgSound() { s_loraMsgSnd = !s_loraMsgSnd; s_prefs.putBool("loraMsgSnd", s_loraMsgSnd); }
+uint8_t loraLook() { return s_loraLook; }
+void cycleLoraLook() { s_loraLook = (uint8_t)((s_loraLook + 1) % 4); s_prefs.putUChar("loraLook", s_loraLook); }
+const char* loraLookName() {
+    static const char* const N[4] = { "FANCY", "CALM", "PLAIN", "CHATS" };
+    return N[s_loraLook < 4 ? s_loraLook : 0];
+}
 bool loraSaveChats()       { return s_loraSaveCh; }
 void toggleLoraSaveChats() { s_loraSaveCh = !s_loraSaveCh; s_prefs.putBool("loraSaveCh", s_loraSaveCh); }
 const char* loraCustom() { return s_loraCustom; }
@@ -819,6 +826,8 @@ void load() {
     if (s_loraHops < 1 || s_loraHops > 7) s_loraHops = 3;
     s_loraMsgSnd   = s_prefs.getBool("loraMsgSnd", true);
     s_loraSaveCh   = s_prefs.getBool("loraSaveCh", true);
+    s_loraLook     = s_prefs.getUChar("loraLook", 0);
+    if (s_loraLook > 3) s_loraLook = 0;
     s_loraMtPre[0] = '\0';
     if (s_prefs.isKey("loraMtPre")) s_prefs.getString("loraMtPre", s_loraMtPre, sizeof s_loraMtPre);
     s_loraCustom[0] = '\0';
@@ -1211,7 +1220,17 @@ uint8_t     lightIdle()       { return s_lightIdle; }
 uint8_t     lightColor()      { return s_lightColor; }
 uint8_t     lightBrightness() { return s_lightBright; }
 const char* lightIdleName()   { return LIGHT_IDLE_NAMES[s_lightIdle > 2 ? 1 : s_lightIdle]; }
-const char* lightColorName()  { return LIGHT_COLOR_NAMES[s_lightColor < LIGHT_COLOR_N ? s_lightColor : 0]; }
+const char* lightColorName() {
+#if defined(ZLX_ESP32_2)
+    static const char* const LEVEL_NAMES[11] = {
+        "100%", "90%", "80%", "70%", "60%", "50%",
+        "40%", "30%", "20%", "10%", "0%"
+    };
+    return LEVEL_NAMES[s_lightColor < 11 ? s_lightColor : 0];
+#else
+    return LIGHT_COLOR_NAMES[s_lightColor < LIGHT_COLOR_N ? s_lightColor : 0];
+#endif
+}
 void toggleLight()         { s_lightOn = !s_lightOn;         s_prefs.putBool("ltOn", s_lightOn); }
 void toggleLightAlerts()   { s_lightAlerts = !s_lightAlerts; s_prefs.putBool("ltAlert", s_lightAlerts); }
 #if defined(CYD40)
@@ -1225,11 +1244,17 @@ float       banterScale()  { return BANTER_SCALE[s_banter > 3 ? 2 : s_banter]; }
 // Quiet to loud: IMPORTANT, LESS, NORMAL, MORE, round again.
 void cycleBanter()         { s_banter = (uint8_t)((s_banter + 1) % 4);                 s_prefs.putUChar("banter", s_banter); }
 void cycleLightColor() {
+#if defined(ZLX_ESP32_2)
+    // ZLX: 100%, 90%, ... 10%, 0%, then back to 100%.
+    s_lightColor = (uint8_t)((s_lightColor + 1) % 11);
+#else
+    // Original RGB-board behaviour:
     // THEME -> BACKGROUND -> RED ... WHITE -> THEME.
     if      (s_lightColor == 0)  s_lightColor = 10;
     else if (s_lightColor == 10) s_lightColor = 1;
     else if (s_lightColor >= 9)  s_lightColor = 0;
     else                         s_lightColor++;
+#endif
     s_prefs.putUChar("ltColor", s_lightColor);
 }
 void cycleLightBrightness() { s_lightBright = (uint8_t)(s_lightBright % 7 + 1);          s_prefs.putUChar("ltBri7", s_lightBright); }

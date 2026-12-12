@@ -840,6 +840,11 @@
       <optgroup label="COMMUNITY BOARDS">
       <option value="./manifest-crowpanel7.json" data-owner="DH5DAX" data-keys="elecrow crowpanel crow advance panel">Elecrow CrowPanel 7&quot; &mdash; CrowPanel Advance 7.0 (BETA)</option>
       <option value="./manifest-wio-tracker-l2-pro.json" data-owner="valleytechsolutions" data-ocnote="The L2 Pro display runs at 40 MHz." data-keys="seeed wio tracker l2 pro gps lora handheld">Seeed Studio Wio Tracker L2 Pro &mdash; ESP32-S3, touch + GPS (BETA)</option>
+      <option value="./manifest-freenove-s3-gps-40mhz.json" data-owner="imubergeek" data-fast="./manifest-freenove-s3-gps.json" data-ocdesc="Off by default for this board: some of these screens show torn or speckled lines at 80 MHz, most on the bright, busy backgrounds. Tick it for a smoother picture; if lines show, flash again with it unticked." data-keys="freenove fnk104 esp32-s3 s3 capacitive gps wardrive uart module">Freenove ESP32-S3 2.8&quot; + GPS module &mdash; FNK0104, GPS on the UART port (BETA)</option>
+      <option value="./manifest-crowpanel-p4.json" data-owner="ak-rex" data-ocnote="The CrowPanel 10.1&quot; runs the Tab5 build&apos;s screen scaled up; there is one build." data-keys="elecrow crowpanel crow advanced 10.1 10 inch tablet esp32-p4 p4 c6">Elecrow CrowPanel Advanced 10.1&quot; &mdash; ESP32-P4 + C6 (BETA)</option>
+      <option value="./manifest-cyd24-st7789.json" data-owner="IMXNOOBX" data-keys="cheap yellow display cyd sunton 2.4 2432s024r resistive st7789">2.4&quot; CYD &middot; ST7789 resistive &mdash; ESP32-2432S024R (BETA)</option>
+      <option value="./manifest-zlx-esp32-2.json" data-owner="Alpine74Rocket" data-ocnote="The ZLX runs its ST7789 at 40 MHz; there is no other build." data-keys="zlx esp32-c5 c5 5ghz risc-v 2.8 resistive st7789 gps">ZLX-ESP32-2 2.8&quot; &mdash; ESP32-C5, resistive touch (BETA)</option>
+      <option value="./manifest-cyd40.json" data-owner="mjwgeek" data-fast="./manifest-cyd40-fast.json" data-keys="hosyond lcdwiki e32r40t 4.0 4 inch cheap yellow display cyd resistive st7796 speaker">Hosyond 4.0&quot; CYD &mdash; E32R40T, resistive (BETA)</option>
       </optgroup>
     </select>
       </div>
@@ -1566,7 +1571,7 @@
       'cyd': '2.8" CYD', 'cyd-fast': '2.8" CYD', 'cyd-ili9341': '2.8" CYD', 'cyd-ili9341-fast': '2.8" CYD',
       'freenove32': '3.2" Freenove', 'cyd32c': '3.2" CYD', 'cyd35-fast': '3.5" CYD', 'cyd35c-fast': '3.5" CYD',
       'awok': 'AWOK', 'rlphantom-r': 'RL Phantom',
-      'freenove-s3': 'Freenove S3 2.8"', 'freenove-s3-35': 'Freenove S3 3.5"', 'crowpanel7': 'CrowPanel 7"',
+      'freenove-s3': 'Freenove S3 2.8"', 'freenove-s3-gps': 'Freenove S3 2.8"', 'freenove-s3-gps-40mhz': 'Freenove S3 2.8"', 'freenove-s3-35': 'Freenove S3 3.5"', 'crowpanel7': 'CrowPanel 7"',
       'tdeck-plus': 'T-Deck', 'meowkit': 'MeowKit', 'wio-tracker-l2-pro': 'Wio Tracker L2 Pro', 'nm-cyd-c5': 'NM-CYD-C5', 'marauder-v8': 'Marauder V8',
       'sticks3': 'StickS3', 'cardputer-adv': 'Cardputer', 'twatch-s3': 'T-Watch', 'tab5': 'Tab5'
     };
@@ -1714,7 +1719,7 @@
         var fallback = ['./manifest-lab-cyd.json', './manifest-lab-cyd-fast.json',
          './manifest-lab-cyd-ili9341.json', './manifest-lab-cyd-ili9341-fast.json',
          './manifest-lab-rlphantom-r.json', './manifest-lab-freenove32.json',
-         './manifest-lab-twatch-s3.json', './manifest-lab-freenove-s3.json', './manifest-lab-freenove-s3-35.json',
+         './manifest-lab-twatch-s3.json', './manifest-lab-freenove-s3.json', './manifest-lab-freenove-s3-gps.json', './manifest-lab-freenove-s3-gps-40mhz.json', './manifest-lab-freenove-s3-35.json',
          './manifest-lab-crowpanel7.json', './manifest-lab-cyd32c.json',
          './manifest-lab-cyd35-fast.json', './manifest-lab-nm-cyd-c5.json', './manifest-lab-marauder-v8.json',
          './manifest-lab-cyd35c-fast.json', './manifest-lab-sticks3.json',
@@ -1908,7 +1913,8 @@
       { re: /FNK0?103|2432S032R?$/, v: './manifest-freenove32.json',  say: 'That’s the 3.2" resistive. Selected below.' },
       { re: /3248S035C/,            v: './manifest-cyd35c-fast.json', say: 'That’s the 3.5" capacitive (BETA). Selected below.' },
       { re: /3248S035/,             v: './manifest-cyd35-fast.json',  say: 'That’s the 3.5" (BETA). Selected below.' },
-      { re: /2432S024R/,            v: './manifest-rlphantom-r.json', say: 'That’s the RL Phantom 2.4". Selected below.' },
+      { re: /2432S024R.*ST7789|ST7789.*2432S024R/, v: './manifest-cyd24-st7789.json', say: 'That’s the 2.4" CYD with an ST7789. Selected below.' },
+      { re: /2432S024R/,            v: './manifest-rlphantom-r.json', say: 'That’s the RL Phantom 2.4" with ILI9341. Selected below.' },
       { re: /2432S024C/,            v: null,                          say: 'The capacitive 2.4" isn’t on the flasher yet.' },
       { re: /AWOK|MARAUDER/,        v: './manifest-awok.json',        say: 'That’s the AWOK 2.4". Selected below.' },
       { re: /FNK0?104N/,            v: './manifest-freenove-s3-35.json', say: 'That’s the Freenove ESP32-S3 3.5" (BETA). Selected below.' },
