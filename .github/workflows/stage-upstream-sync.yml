@@ -53,6 +53,13 @@ jobs:
           git fetch --no-tags squachwatch-upstream master
           BASE="$(git rev-parse HEAD)"
           UPSTREAM="$(git rev-parse FETCH_HEAD)"
+          # First integrate the reviewed Dec 12 revision, even if upstream
+          # advances during CI. Once merged, subsequent runs track tip again.
+          REVIEWED="c4aa20b4427f9a6bfdaf46eadf5ceb0240dfe73b"
+          if git merge-base --is-ancestor "$REVIEWED" "$UPSTREAM" &&
+             ! git merge-base --is-ancestor "$REVIEWED" "$BASE"; then
+            UPSTREAM="$REVIEWED"
+          fi
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
           echo "upstream=$UPSTREAM" >> "$GITHUB_OUTPUT"
           echo "Fork: $BASE; upstream: $UPSTREAM"
@@ -171,11 +178,11 @@ jobs:
           # Dec 12: upstream adds WD_FLASH guards to two GPS UI blocks
           # intentionally absent from the CYD40 fork. Retain the reviewed
           # fork deletions, not the entire fork file; merge other changes.
-          if [ "$UPSTREAM" = "be9c3a060e3ce713feab647a7b819dd1ab022a0d" ] &&
+          if [ "$UPSTREAM" = "c4aa20b4427f9a6bfdaf46eadf5ceb0240dfe73b" ] &&
              [ "$(git diff --name-only --diff-filter=U)" = "src/main.cpp" ] &&
              [ "$(git rev-parse :1:src/main.cpp)" = "21f1bc378fb5e3ec7ed837912da8b6126c7ca868" ] &&
              [ "$(git rev-parse :2:src/main.cpp)" = "ade8bd74a6f703417ae468cb8ef117556a8f4b19" ] &&
-             [ "$(git rev-parse :3:src/main.cpp)" = "a6d0f2d8a4f32dcd5d9256b2957312086fd63a8b" ]; then
+             [ "$(git rev-parse :3:src/main.cpp)" = "f1d0e4026be6f40c36309744436f4ae636380c3b" ]; then
             git checkout --conflict=diff3 -- src/main.cpp
             python - <<'PY'
           import re
@@ -185,7 +192,7 @@ jobs:
           src = path.read_text()
           pattern = re.compile(r'^<<<<<<<[^\n]*\n(.*?)^\|\|\|\|\|\|\|[^\n]*\n(.*?)^=======\n(.*?)^>>>>>>>[^\n]*\n', re.M | re.S)
           matches = list(pattern.finditer(src))
-          assert len(matches) == 2, ('unexpected conflict count', len(matches))
+          assert len(matches) in (2, 3), ('unexpected conflict count', len(matches))
           seen = set()
           def resolve(m):
               ours, base, theirs = m.groups()
@@ -193,13 +200,25 @@ jobs:
                   kind = 'wardrive menu'
               elif 'info.wdFile = Wardrive::sdFileName()' in base and 'rows in flash' in theirs:
                   kind = 'wardrive diagnostics'
+              elif 's_composeFromSquad' in theirs and '#endif' in base:
+                  kind = 'mesh back'
+                  # Fork has no SQW_SMALL wrapper around HELP; retain that
+                  # choice and add only the new BACK-to-SQUAD behavior.
+                  added = ''.join(line for line in theirs.splitlines(keepends=True)
+                                  if 'BACK without sending returns to SQUAD' in line
+                                  or 'if (hit == ComposeHit::BACK && s_composeFromSquad)' in line)
+                  assert added.count('s_composeFromSquad') == 1
+                  assert 's_composeFromSquad' not in ours
+                  assert kind not in seen
+                  seen.add(kind)
+                  return ours + added
               else:
-                  raise AssertionError('unexpected GPS conflict')
+                  raise AssertionError('unexpected source conflict')
               assert kind not in seen, kind
               seen.add(kind)
               return ours
           result = pattern.sub(resolve, src)
-          assert seen == {'wardrive menu', 'wardrive diagnostics'}, seen
+          assert seen in ({'wardrive menu', 'wardrive diagnostics'}, {'wardrive menu', 'wardrive diagnostics', 'mesh back'}), seen
           assert not re.search(r'^(<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)', result, re.M)
           depth = 0
           for lineno, line in enumerate(result.splitlines(), 1):
