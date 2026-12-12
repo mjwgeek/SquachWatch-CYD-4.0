@@ -74,8 +74,11 @@ web flasher offers:
 | `cyd35c-fast` | 3.5" capacitive, ESP32-3248S035C (BETA) |
 | `awok` | AWOK 2.4", ESP32 Marauder v6.1 |
 | `rlphantom-r` | RL Phantom 2.4", ESP32-2432S024R |
+| `cyd24-st7789` | 2.4" CYD, ST7789 resistive touch (ESP32-2432S024R wiring) |
 | `freenove-s3` | Freenove ESP32-S3 2.8", FNK0104 (BETA) |
 | `freenove-s3-40mhz` | The same Freenove 2.8" with the screen at 40 MHz, for a torn picture: untick 80 MHz under Advanced on the flasher |
+| `freenove-s3-gps` | The same Freenove 2.8" with a GPS module on its UART port (TX into GPIO44); see [PINOUT](PINOUT.md). Display at 80 MHz |
+| `freenove-s3-gps-40mhz` | The GPS build with the screen at 40 MHz: the flasher's default for the GPS row, as for the plain 2.8" |
 | `freenove-s3-35` | Freenove ESP32-S3 3.5", FNK0104N (BETA) |
 | `crowpanel7` | Elecrow CrowPanel Advance 7.0 (BETA) — see below |
 | `nm-cyd-c5` | RockBase NM-CYD-C5, ESP32-C5 (BETA) — see [NM-CYD-C5](NM-CYD-C5.md) |
@@ -90,7 +93,7 @@ The rest are not on the flasher: `freenove-s3-40` is the Freenove
 ESP32-S3 4.0" (FNK0104S), run on one board so far; `meowkit` is the retail
 MeowKit-S3 (see [MEOWKIT](MEOWKIT.md)); `waveshare-c5-28` is the
 Waveshare ESP32-C5-Touch-LCD-2.8 (see [WAVESHARE-C5-28](WAVESHARE-C5-28.md));
-`cyd-gps`, `cyd-ili9341-gps`, `freenove-s3-gps` and `freenove-s3-35-gps` are
+`cyd-gps`, `cyd-ili9341-gps` and `freenove-s3-35-gps` are
 the GPS builds for a module you wire on (see [PINOUT](PINOUT.md));
 `rlphantom-r-alt` is for the RL Phantom batch that shows a noise band,
 mirrored text and washed-out colours on `rlphantom-r`; `*-crowd`, `*-flood`,
@@ -106,9 +109,11 @@ The DIYmalls JC2432W328C does not need its own environment: `cyd` and
 back to the original CYD's resistive touch when that controller is absent.
 The named flasher option shares the existing ST7789 manifests.
 
-**Don't know which 2.8" screen you have?** Nobody can tell from the
-outside. Start with `cyd-fast`; a solid white screen means try `cyd`,
-then `cyd-ili9341`.
+**Don't know which screen you have?** Nobody can tell from the outside.
+For a 2.8" CYD, start with `cyd-fast`; a solid white screen means try
+`cyd`, then `cyd-ili9341`. For a 2.4" 240×320 CYD with an ST7789 and
+resistive touch, use `cyd24-st7789`; its touch controller shares the
+display bus, unlike the 2.8" profile.
 
 ## Build and flash
 
