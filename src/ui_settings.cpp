@@ -1010,6 +1010,14 @@ void uiSettingsInit(TFT_eSPI& t) {
     t.fillRect(0, 0, t.width(), t.height(), Theme::BG);
 }
 
+// Coming BACK to Settings from one of its own tools (a filter, WIFI
+// NETWORKS, DIAGNOSTICS...) is not arriving: it puts you on the page and at
+// the place you left. Only the pending question is dropped.
+void uiSettingsResume(TFT_eSPI& t) {
+    uiSettingsSetConfirm(SettingsRow::NONE);
+    t.fillRect(0, 0, t.width(), t.height(), Theme::BG);
+}
+
 // ---- confirmation panel ---------------------------------------------------
 // Which row is waiting to be answered, or NONE. Cleared by main.cpp on either
 // button and by uiSettingsInit(), so leaving the screen and coming back never
@@ -1047,6 +1055,14 @@ static const ConfirmText CONFIRMS[] = {
     { SettingsRow::REPLAY_INTRO, "REPLAY INTRO?",
       "Runs the first-boot walkthrough",
       "again, from the top.", "REPLAY" },
+    // One tap took the screen and every radio away.
+    { SettingsRow::CHARGE_MODE, "CHARGE MODE?",
+      "Screen and radios off so the",
+      "battery charges. Tap to wake.", "CHARGE" },
+    // One tap joined the WiFi and started sending the whole log.
+    { SettingsRow::WD_UPLOAD, "UPLOAD TO WIGLE?",
+      "Joins your saved WiFi and",
+      "sends the wardrive log.", "UPLOAD" },
 };
 static const uint8_t CONFIRMS_N = sizeof(CONFIRMS) / sizeof(CONFIRMS[0]);
 

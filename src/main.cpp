@@ -1241,6 +1241,11 @@ static bool sampleTouchRaw(int16_t& a, int16_t& b) {
 // Read by the small boards' cursor stops below; defined here, ahead of them. See their use in
 // the LOG and ALERT screens for what they mean.
 static bool s_confirmPending = false;   // the WATCH/HUNT panel is up
+static uint32_t s_logClearArmedAt = 0;  // LOG's CLR tapped once; a second tap clears
+// Settings opened one of its own screens and the user has not been home
+// since: coming back to Settings resumes the page and scroll they left.
+static bool s_settingsTrip = false;
+static const uint32_t LOG_CLEAR_ARM_MS = 3000;
 static bool s_infoPending    = false;   // MORE INFO is up
 static bool s_scanPickerOpen = false;  // CLEAR's SCAN picker [BLE][WIFI][BACK] is up
 static bool s_rawScanIsBle = true;     // RAWSCAN is showing BLE (else WiFi)
@@ -4304,6 +4309,8 @@ static bool onRawScanScreen() {
         ;
 }
 static void enterClear() {
+    s_logClearArmedAt = 0;          // a CLR armed on LOG does not outlive it
+    Theme::setLogClearArmed(false);
 #if SENSE_ARENA
     senseArenaLeave();
 #endif
@@ -4712,7 +4719,9 @@ static void enterSettings() {
     Theme::releaseClockBackdrop();
     state = AppState::SETTINGS;
     transitionStart = millis();
-    uiSettingsInit(*canvas);
+    if (s_settingsTrip) uiSettingsResume(*canvas);
+    else                uiSettingsInit(*canvas);
+    s_settingsTrip = false;
 }
 
 static void enterDesk() {
@@ -5029,6 +5038,44 @@ static void goHome() {
     if (Settings::deskWanted()) enterDesk();
     else                        enterClear();
 }
+
+// The corner buttons (gear, rotate, padlock) take a 55x50 box round a 28x20
+// glyph, and they are checked before any screen sees the touch -- so the
+// Settings scroll bar's up arrow rotated the screen, the first Settings row
+// left Settings, and the outer counter tiles on the home screen opened
+// Settings or spun the panel. On the glyph itself (and a few px round it)
+// the button always wins; off it, a touch on something the screen drew is
+// that thing's. On a screen other than home and the desk, the box stops at
+// the title band, where every list starts.
+// Tap twice to remove. The first tap on a REMOVE says what a second tap will
+// do; a second on the same thing within ARM_TWICE_MS does it. Anything else in
+// between starts over. MY ALERTS' REMOVE sat beside BACK and moved the
+// selection to the next entry, so a few quick taps emptied the list.
+static const uint32_t ARM_TWICE_MS = 3000;
+static bool armTwice(uint32_t key, uint32_t now, const char* head) {
+    static uint32_t armedKey = 0, armedAt = 0;
+    if (armedAt && key == armedKey && now - armedAt < ARM_TWICE_MS) {
+        armedAt = 0;
+        return true;
+    }
+    armedKey = key;
+    armedAt = now ? now : 1;
+    Theme::showToast(head, "Tap again to remove it", Theme::AMBER, ARM_TWICE_MS);
+    return false;
+}
+
+static bool cornerClaimed(int x, int y) {
+    const int w = tft.width();
+    const int glyphH = Theme::TITLE_ICON_BAND_H + 4;
+    if (y < glyphH && (x < Theme::TITLE_ICON_W + 4 || x >= Theme::titleBarRightIconsX(w) - 4)) return false;
+    if (state == AppState::SETTINGS && uiSettingsBarPart(tft, x, y, w, tft.height())) return true;
+    if (state == AppState::CLEAR) {
+        DetectionType col;
+        if (uiClearCounterHit(x, y, col)) return true;
+    }
+    if (state != AppState::CLEAR && state != AppState::DESK && y >= Theme::TITLE_ICON_BAND_H + 10) return true;
+    return false;
+}
 static void enterSysProps() {
     state = AppState::SYS_PROPS;
     transitionStart = millis();
@@ -5118,7 +5165,11 @@ static void enterWifiAdd() {
     uiWifiAddInit(*canvas);
 }
 
+// HUNT and the message screen can be opened from SQUAD; BACK goes back there.
+static bool s_huntFromSquad = false;
+static bool s_composeFromSquad = false;
 static void enterHunt() {
+    s_huntFromSquad = state == AppState::SQUAD;
     state = AppState::HUNT;
     transitionStart = millis();
     uiHuntInit(*canvas);
@@ -5164,6 +5215,8 @@ static void enterMeshPhrase() {
 }
 
 static void enterMeshCompose() {
+    // The keyboard coming back is not a new opening: keep where it came from.
+    if (state != AppState::PHONE) s_composeFromSquad = state == AppState::SQUAD;
     state = AppState::MESH_COMPOSE;
     transitionStart = millis();
     uiMeshComposeInit(*canvas);
@@ -5249,10 +5302,20 @@ static void startPinFlow(PinFlow f, const char* prompt = nullptr) {
     uiPhoneInitPin(*canvas, Security::pinLength(), prompt ? prompt : pinFlowPrompt(f), true);
 }
 
+// Where the lock found the user, so the right PIN puts them back there rather
+// than on the home screen: Settings (the page they were on), or the LOG.
+static AppState s_lockedFrom = AppState::CLEAR;
+static bool     s_lockedInSettingsTrip = false;
 static void enterLocked() {
 #if SENSE_ARENA
     senseArenaLeave();
 #endif
+    // An alert shown over the lock screen comes back here when it closes;
+    // that is not where the user was.
+    if (state != AppState::LOCKED && state != AppState::ALERT && state != AppState::WATCH_ALERT) {
+        s_lockedFrom = state;
+        s_lockedInSettingsTrip = s_settingsTrip;
+    }
     Settings::deskActive(false);
     state = AppState::LOCKED;
     transitionStart = millis();
@@ -9586,6 +9649,31 @@ void loop() {
         s_swallowTouch = true;
         lastTouch = now;
     }
+    // One press, one action. Many handlers fire while the finger is down and
+    // again every TOUCH_DEBOUNCE_MS it stays there, so a slow press on the
+    // gear opened Settings, closed it and opened it again; SCAN opened its
+    // picker and the same finger then started a Bluetooth scan. Whatever
+    // changes the screen -- the state, the Settings page, the SCAN picker,
+    // the rotation -- the finger that did it is spent until it lifts.
+    {
+        const uint32_t sig = ((uint32_t)state << 16)
+                           | ((uint32_t)(state == AppState::SETTINGS ? (uint8_t)uiSettingsCurrentPage() : 0xFF) << 8)
+                           | ((uint32_t)s_scanPickerOpen << 4)
+                           | (uint32_t)(tft.getRotation() & 0x0F);
+        static uint32_t s_screenSig = sig;
+        // Where a trip out of Settings stands: leaving it for one of its
+        // screens starts one, reaching home (or the lock) ends it.
+        static AppState s_prevState = state;
+        if (state != s_prevState) {
+            if (s_prevState == AppState::SETTINGS) s_settingsTrip = true;
+            if (state == AppState::CLEAR || state == AppState::DESK || state == AppState::LOCKED) s_settingsTrip = false;
+            s_prevState = state;
+        }
+        if (sig != s_screenSig) {
+            s_screenSig = sig;
+            if (tp.valid && !touchJustDown) s_swallowTouch = true;
+        }
+    }
     if (!tp.valid) s_swallowTouch = false;
     if (s_swallowTouch) {
         tp.valid = false;
@@ -9928,7 +10016,7 @@ void loop() {
          state == AppState::DIARY || state == AppState::HUNT || state == AppState::DIAGNOSTICS ||
          state == AppState::CRYPTID_GUIDE ||
          state == AppState::DESK) &&
-        Theme::lockButtonHit(tp.x, tp.y, tft.width())) {
+        Theme::lockButtonHit(tp.x, tp.y, tft.width()) && !cornerClaimed(tp.x, tp.y)) {
         lastTouch = now;
         if (onRawScanScreen()) engine.stopRawScan();
         Security::lock();
@@ -10302,7 +10390,7 @@ void loop() {
                       state == AppState::RAWSCAN || state == AppState::DETECTION_FILTER ||
                       state == AppState::IGNORE_LIST || state == AppState::DESK ||
                       state == AppState::CRYPTID_GUIDE) &&
-        Theme::rotateButtonHit(tp.x, tp.y, tft.width()) &&
+        Theme::rotateButtonHit(tp.x, tp.y, tft.width()) && !cornerClaimed(tp.x, tp.y) &&
         (now - lastTouch) > TOUCH_DEBOUNCE_MS)) {
         if (g_consoleRotate) { g_consoleRotate = false; Serial.printf("[console] rotation -> %u\n", (unsigned)((screenRotation + 1) % 4)); }
         lastTouch = now;
@@ -10374,7 +10462,7 @@ void loop() {
                       state == AppState::SECURITY || state == AppState::STATUS_LIGHT ||
                       state == AppState::DESK || state == AppState::SENSING ||
                       state == AppState::CRYPTID_GUIDE) &&
-        Theme::settingsButtonHit(tp.x, tp.y) &&
+        Theme::settingsButtonHit(tp.x, tp.y) && !cornerClaimed(tp.x, tp.y) &&
         // ...but not where the watch/hunt pill is sitting. The gear's tap box
         // is 55x50, much larger than its 28px glyph, so it reaches into the
         // title bar's middle where the pill lives. The pill is only ever drawn
@@ -10577,11 +10665,12 @@ void loop() {
             drawTwoBand([&](TFT_eSPI& t, bool advance) { uiBingoTick(t, now, engine, advance); });
             if (touchJustDown) {
                 lastTouch = now;
-                // OK leaves for the main screen or the desk, not back into
-                // the settings menu: somebody who opened the card to look at
-                // it wants the board back, not another list.
-                if (uiBingoHitTest(*canvas, tp.x, tp.y, tft.width(), tft.height()) == BingoTap::BACK)
-                    goHome();
+                // OK goes back where the card was opened from: the Settings
+                // list it sits on (as left), or home from anywhere else.
+                if (uiBingoHitTest(*canvas, tp.x, tp.y, tft.width(), tft.height()) == BingoTap::BACK) {
+                    if (s_settingsTrip) enterSettings();
+                    else                goHome();
+                }
             }
             break;
         }
@@ -10608,8 +10697,10 @@ void loop() {
             drawTwoBand([&](TFT_eSPI& t, bool advance) { uiDexTick(t, now, engine, advance); });
             if (touchJustDown) {
                 lastTouch = now;
-                if (uiDexHitTest(*canvas, tp.x, tp.y, tft.width(), tft.height()) == DexTap::BACK)
-                    goHome();
+                if (uiDexHitTest(*canvas, tp.x, tp.y, tft.width(), tft.height()) == DexTap::BACK) {
+                    if (s_settingsTrip) enterSettings();   // as BINGO: back where it was opened
+                    else                goHome();
+                }
             }
             break;
         }
@@ -11702,6 +11793,10 @@ void loop() {
             static int  gestureStartX = 0, gestureStartY = 0;
             static int  lastY = -1;
             static uint32_t gestureDownMs = 0;
+            if (s_logClearArmedAt && now - s_logClearArmedAt >= LOG_CLEAR_ARM_MS) {
+                s_logClearArmedAt = 0;      // the moment passed: back to CLR
+                Theme::setLogClearArmed(false);
+            }
             if (touchJustDown) {
                 gestureActive = true;
                 gestureMoved  = false;
@@ -11723,11 +11818,21 @@ void loop() {
                     lastTouch = now;
                     ButtonId b = Theme::hitTestButtonBar(gestureStartX, gestureStartY, tft.width(), tft.height());
                     if (b == ButtonId::SCAN) { enterClear(); }
-                    if (b == ButtonId::CLR)  {
+                    // CLR asks first. It sits where MODE sits on the home
+                    // screen, so a home-screen habit wiped the whole log in
+                    // one tap. First tap arms it (SURE?), a second within
+                    // LOG_CLEAR_ARM_MS clears.
+                    if (b == ButtonId::CLR && s_logClearArmedAt && now - s_logClearArmedAt < LOG_CLEAR_ARM_MS) {
+                        s_logClearArmedAt = 0;
+                        Theme::setLogClearArmed(false);
                         engine.clearLog();
                         BlackBox::markCleared();   // or a restart brings it all back
                         Squachy::trigger(Squachy::Event::LOG_CLEARED);
                         enterClear();
+                    } else if (b == ButtonId::CLR) {
+                        s_logClearArmedAt = now ? now : 1;
+                        Theme::setLogClearArmed(true);
+                        Theme::showToast("TAP SURE? TO CLEAR", "the whole log goes", Theme::AMBER, LOG_CLEAR_ARM_MS);
                     }
                     if (b == ButtonId::LOG)  { enterClear(); }   // toggle off
                 }
@@ -11942,6 +12047,7 @@ void loop() {
 #else
                             runTouchCalibration();
 #endif
+                            s_settingsTrip = true;   // back on the page CALIBRATE is on
                             enterSettings();
                         } else if (pending == SettingsRow::RESET_STATS) {
                             engine.resetLifetime();
@@ -11951,6 +12057,15 @@ void loop() {
                             Squachy::replayIntro();
                             enterClear();
                         }
+#if defined(ESP32) && !defined(TWATCH_S3)
+                        else if (pending == SettingsRow::CHARGE_MODE) s_chargeWanted = true;
+#endif
+#if SQW_WIGLE_UPLOAD
+                        else if (pending == SettingsRow::WD_UPLOAD) {
+                            if (WigleUp::start()) Theme::showToast("UPLOAD TO WIGLE", "Joining the saved WiFi", Theme::CYAN);
+                            else Theme::showToast("UPLOAD TO WIGLE", WigleUp::failText(), Theme::AMBER);
+                        }
+#endif
                     } else if (ct == SettingsConfirmTap::CANCEL) {
                         uiSettingsSetConfirm(SettingsRow::NONE);
                     }
@@ -12135,7 +12250,7 @@ void loop() {
                                              Settings::privacyMode() ? "Addresses and names are hidden" : nullptr, Theme::CYAN);
                             break;
 #if defined(ESP32) && !defined(TWATCH_S3)
-                        case SettingsRow::CHARGE_MODE: s_chargeWanted = true; break;
+                        case SettingsRow::CHARGE_MODE: uiSettingsSetConfirm(row); break;   // asks first
                         case SettingsRow::LAST_RUN: break;   // a reading, not a switch
 #endif
 #if defined(TWATCH_S3)
@@ -12235,9 +12350,9 @@ void loop() {
                         case SettingsRow::WD_GPS: case SettingsRow::WD_COUNT: case SettingsRow::WD_KEPT: break;   // readings
 #if SQW_WIGLE_UPLOAD
                         case SettingsRow::WD_UPLOAD:
+                            // Stopping is instant; starting asks first.
                             if (WigleUp::busy()) { WigleUp::cancel(); Theme::showToast("UPLOAD", "Stopping", Theme::AMBER); }
-                            else if (WigleUp::start()) Theme::showToast("UPLOAD TO WIGLE", "Joining the saved WiFi", Theme::CYAN);
-                            else Theme::showToast("UPLOAD TO WIGLE", WigleUp::failText(), Theme::AMBER);
+                            else uiSettingsSetConfirm(row);
                             break;
                         case SettingsRow::WD_AUTO:
                             WigleUp::toggleAuto();
@@ -12407,6 +12522,8 @@ void loop() {
 #if !defined(SQW_SMALL)   // no walkthrough on the StickS3
                 if (hit == ComposeHit::HELP) MeshTutor::start();
 #endif
+                // BACK without sending returns to SQUAD when that opened it.
+                if (hit == ComposeHit::BACK && s_composeFromSquad) { enterSquad(); break; }
                 if (hit != ComposeHit::NONE) enterClear();
             }
             break;
@@ -12568,8 +12685,11 @@ void loop() {
                         uiUpdateInit(*canvas);
                         break;
                     case UpdateHit::BACK:
-                        enterSettings();
-                        uiSettingsOpenPage(SettingsPage::SYSTEM);
+                        // Back where it was opened from: Settings (the SYSTEM
+                        // page, as left) when it came from there, home when
+                        // the update nudge or the system window opened it.
+                        if (s_settingsTrip) enterSettings();
+                        else                goHome();
                         break;
 #if SQUACH_MESH
                     case UpdateHit::SQUAD_START: enterSquadUpdate(); break;
@@ -12656,7 +12776,8 @@ void loop() {
                     }
                     case WifiNetsHit::REMOVE: {
                         const int s = uiWifiNetsSelected();
-                        if (s >= 0 && s < OtaWifi::savedCount()) {
+                        if (s >= 0 && s < OtaWifi::savedCount() &&
+                            armTwice(0x57490000u | (uint32_t)s, now, "REMOVE THIS NETWORK?")) {
                             OtaWifi::removeSaved((uint8_t)s);
                             uiWifiNetsSelect(OtaWifi::savedCount() ? (int)OtaWifi::savedUse() : -1);
                             Theme::showToast("REMOVED", nullptr, Theme::CYAN);
@@ -12698,7 +12819,7 @@ void loop() {
                         }
                         break;
                     case MyAlertsHit::REMOVE:
-                        if (haveSel) {
+                        if (haveSel && armTwice(0x4D410000u | (uint32_t)sel, now, "REMOVE THIS ALERT?")) {
                             MyAlerts::remove((uint8_t)sel);
                             uiMyAlertsSelect(MyAlerts::nth(0));
                             Theme::showToast("REMOVED", nullptr, Theme::CYAN);
@@ -12919,7 +13040,8 @@ void loop() {
                     if (hit != 0xFF) {
                         lastTouch = now;
                         const uint8_t* mac = IgnoreList::macAt(hit);
-                        if (mac) {
+                        if (mac && armTwice(0x49000000u | ((uint32_t)mac[3] << 16) | ((uint32_t)mac[4] << 8) | mac[5],
+                                            now, "UN-IGNORE THIS ONE?")) {
                             // Copy first: remove() backfills the hole with
                             // the last entry, so the pointer it was read
                             // from stops meaning what it meant.
@@ -13153,7 +13275,15 @@ void loop() {
                 switch (Security::check(uiPhonePinDigits(), now)) {
                     case Security::Check::OK:
                         uiAlertSetRedacted(false);
-                        enterClear();
+                        // Back where the lock came down.
+                        if (s_lockedFrom == AppState::SETTINGS || s_lockedInSettingsTrip) {
+                            s_settingsTrip = true;   // same page, same place
+                            enterSettings();
+                        } else if (s_lockedFrom == AppState::LOG) {
+                            enterLog();
+                        } else {
+                            enterClear();
+                        }
                         break;
                     case Security::Check::DURESS: performWipe(WipeBoot::UNLOCKED); break;
                     case Security::Check::WIPED:  performWipe(WipeBoot::LOCKED);   break;
@@ -13605,7 +13735,10 @@ void loop() {
         }
         case AppState::HUNT: {
             drawTwoBand([&](TFT_eSPI& t, bool advance) { uiHuntTick(t, now, engine, advance); });
-            if (tp.valid && (now - lastTouch) > TOUCH_DEBOUNCE_MS && engine.huntSwapOffered()) {
+            // On the touch going down only: the ID question swaps STOP and
+            // BACK for YES and NO, and a finger already resting there must
+            // not answer a question that appeared under it.
+            if (touchJustDown && (now - lastTouch) > TOUCH_DEBOUNCE_MS && engine.huntSwapOffered()) {
                 // "It changed its ID?": the bar's buttons are the answer while
                 // it asks. NO sits where BACK is, so BACK keys say no.
                 if (uiHuntHitStop(tp.x, tp.y, tft.width(), tft.height())) {
@@ -13616,15 +13749,15 @@ void loop() {
                     lastTouch = now;
                     engine.huntSwapDecline();
                 }
-            } else if (tp.valid && (now - lastTouch) > TOUCH_DEBOUNCE_MS) {
+            } else if (touchJustDown && (now - lastTouch) > TOUCH_DEBOUNCE_MS) {
                 if (uiHuntHitStop(tp.x, tp.y, tft.width(), tft.height())) {
                     lastTouch = now;
                     engine.clearHunt();
                     Theme::showToast("HUNT STOPPED", nullptr, Theme::CYAN);
-                    enterClear();
+                    if (s_huntFromSquad) enterSquad(); else enterClear();
                 } else if (uiHuntHitBack(tp.x, tp.y, tft.width(), tft.height())) {
                     lastTouch = now;
-                    enterClear();
+                    if (s_huntFromSquad) enterSquad(); else enterClear();
                 }
             }
             break;
@@ -13693,9 +13826,10 @@ void loop() {
             drawTwoBand([&](TFT_eSPI& t, bool) { uiDiaryTick(t, now, engine); });
             // Simple read-only info panel — any tap takes you back,
             // no button bar or scroll needed.
-            if (tp.valid && (now - lastTouch) > TOUCH_DEBOUNCE_MS) {
+            if (touchJustDown && (now - lastTouch) > TOUCH_DEBOUNCE_MS) {
                 lastTouch = now;
-                enterClear();
+                if (s_settingsTrip) enterSettings();   // back to the list it was opened from
+                else                goHome();
             }
             break;
         }
@@ -13709,10 +13843,13 @@ void loop() {
             // runs before this switch and already changes `state`
             // itself when it fires) remains the way back to SETTINGS
             // specifically.
-            if (tp.valid && (now - lastTouch) > TOUCH_DEBOUNCE_MS) {
+            // Above the arrows' row, a tap goes back where OUTFIT was opened
+            // from -- the APPEARANCE page -- not out to the home screen.
+            if (touchJustDown && (now - lastTouch) > TOUCH_DEBOUNCE_MS) {
                 lastTouch = now;
                 if (!uiOutfitTapArrow(tp.x, tp.y, tft.width(), tft.height())) {
-                    enterClear();
+                    if (s_settingsTrip) enterSettings();
+                    else                goHome();
                 }
             }
             break;
