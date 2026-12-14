@@ -4279,7 +4279,10 @@ static bool stickBackPoint(StickPt& at) {
         case AppState::MY_ALERTS:
             return sweep([&](int x, int y) { return uiMyAlertsHit(*canvas, x, y, nullptr) == MyAlertsHit::BACK; });
         case AppState::UPDATE:
-            return sweep([&](int x, int y) { return uiUpdateHitTest(*canvas, x, y, nullptr) == UpdateHit::BACK; });
+            return sweep([&](int x, int y) {
+                const UpdateHit h = uiUpdateHitTest(*canvas, x, y, nullptr);
+                return h == UpdateHit::BACK || h == UpdateHit::QR_CLOSE;   // BACK on the QR panel closes it
+            });
         case AppState::SQUAD_UPDATE:
             return sweep([&](int x, int y) { return uiSquadUpdateHit(*canvas, x, y) == SquadUpdateHit::BACK; });
         case AppState::INVITE:
@@ -4748,6 +4751,7 @@ static void enterWatchAlert() {
 static void enterLog() {
     state = AppState::LOG;
     transitionStart = millis();
+    s_logClearArmedAt = 0;          // a SURE? left armed elsewhere must not clear on one tap
     s_confirmPending = false;
     s_infoPending    = false;
     uiLogInit(*canvas);
@@ -5146,6 +5150,39 @@ static bool armTwice(uint32_t key, uint32_t now, const char* head) {
     armedAt = now ? now : 1;
     Theme::showToast(head, "Tap again to remove it", Theme::AMBER, ARM_TWICE_MS);
     return false;
+}
+
+// ---- UNDO for the three removals ------------------------------------------------------
+// A saved WiFi network, a MY ALERT or an ignored device goes at once, and the
+// UNDO strip (Theme::showUndo) holds what it was for six seconds. This is the
+// strip's button: it puts the thing back through the same call that added it.
+enum class UndoKind : uint8_t { NONE, WIFI, ALERT, IGNORE };
+static UndoKind      s_undoKind = UndoKind::NONE;
+static char          s_undoA[65] = {0}, s_undoB[65] = {0};   // ssid + password, or pattern + label
+static uint8_t       s_undoMac[6] = {0};
+static DetectionType s_undoType = DetectionType::UNKNOWN;
+static void undoRemoval() {
+    switch (s_undoKind) {
+        case UndoKind::WIFI:
+            if (OtaWifi::saveNetwork(s_undoA, s_undoB)) {
+                uiWifiNetsSelect(OtaWifi::savedCount() - 1);
+                Theme::showToast("PUT BACK", s_undoA, Theme::CYAN);
+            } else Theme::showToast("COULD NOT PUT IT BACK", "The list is full", Theme::AMBER);
+            break;
+        case UndoKind::ALERT: {
+            const int8_t slot = MyAlerts::add(s_undoA, s_undoB);
+            if (slot >= 0) { uiMyAlertsSelect(slot); Theme::showToast("PUT BACK", s_undoA, Theme::CYAN); }
+            else Theme::showToast("COULD NOT PUT IT BACK", "The list is full", Theme::AMBER);
+            break;
+        }
+        case UndoKind::IGNORE:
+            if (IgnoreList::add(s_undoMac, s_undoType)) Theme::showToast("IGNORED AGAIN", nullptr, Theme::CYAN);
+            else Theme::showToast("COULD NOT PUT IT BACK", "The list is full", Theme::AMBER);
+            uiIgnoreListScroll(0);
+            break;
+        default: break;
+    }
+    s_undoKind = UndoKind::NONE;
 }
 
 static bool cornerClaimed(int x, int y) {
@@ -5574,6 +5611,7 @@ static void performWipe(WipeBoot after) {
 #endif
     Encounters::wipe();      // the FIELD JOURNAL
     Lora::wipeSavedChats();  // the T-Deck's LoRa chats kept in flash: who said what
+    Lora::wipeBook();        // and its address book: names, DM keys, MeshCore contacts
 #if HAVE_NVS_ERASE
     // The frame buffer is 77 KB the wipe can have: the board restarts in a
     // moment and the screen is meant to go quiet anyway. Without it the copy
@@ -12102,6 +12140,17 @@ void loop() {
                         } else if (pending == SettingsRow::REPLAY_INTRO) {
                             Squachy::replayIntro();
                             enterClear();
+                        } else if (pending == SettingsRow::RESTORE_DEFAULTS) {
+                            uiSettingsRestoreDefaults();
+                            // The two that need the display: full brightness,
+                            // and the panel back to its own baseline.
+                            Settings::adjustBrightness(127); Settings::adjustBrightness(127); Settings::adjustBrightness(127);
+                            applyBrightness();
+                            if (Settings::inverted()) {
+                                Settings::toggleInvert();
+                                tft.invertDisplay(PANEL_NEEDS_INVERSION != Settings::inverted());
+                            }
+                            Theme::showToast("AS NEW", "Squad, WiFi, alerts and log kept", Theme::CYAN);
                         }
 #if defined(ESP32) && !defined(TWATCH_S3)
                         else if (pending == SettingsRow::CHARGE_MODE) s_chargeWanted = true;
@@ -12177,7 +12226,10 @@ void loop() {
                     uiSettingsScroll(dy > 0 ? -1 : 1);
                     lastY = tp.y;
                 }
+                // The row under a resting finger tints; a drag is not a press.
+                if (gestureMoved) uiSettingsRelease(now); else uiSettingsPress(gestureStartY);
             }
+            if (!tp.valid) uiSettingsRelease(now);
             if (touchJustUp && barPart) {
                 barPart = 0;
                 uiSettingsBarHeld(0);
@@ -12218,13 +12270,19 @@ void loop() {
                         gestureActive = false;
                         break;
                     }
-                    // A heading folds its group away. Spends the tap.
-                    if (uiSettingsTapHeader(*canvas, gestureStartX, gestureStartY,
-                                             tft.width(), tft.height())) {
+                    SettingsRow row = uiSettingsHitTest(*canvas, gestureStartX, gestureStartY, tft.width(), tft.height());
+                    // A tap on a group's strip folds its card, or opens it, or
+                    // (on the chip) resets it. Folding was here once before and
+                    // went, because a plain heading gave no sign it would
+                    // move; the strip now wears an arrow that says which way,
+                    // and the first fold says what happened.
+                    if (row == SettingsRow::NONE) {
+                        if (uiSettingsHeaderTap(*canvas, gestureStartX, gestureStartY, tft.width(), tft.height()))
+                            lastTouch = now;
                         gestureActive = false;
                         break;
                     }
-                    SettingsRow row = uiSettingsHitTest(*canvas, gestureStartX, gestureStartY, tft.width(), tft.height());
+                    uiSettingsNoteChanged(row, now);
                     // Switched off by a mode: say so, rather than doing nothing
                     // and reading as a broken row.
                     if (uiSettingsRowIsOff(row)) {
@@ -12623,7 +12681,8 @@ void loop() {
                     static uint32_t lastKey = 0xFFFFFFFFUL, lastLive = 0;
                     const uint32_t key = ((uint32_t)OtaWifi::state() << 24) | ((uint32_t)OtaBle::state() << 20) |
                                          ((uint32_t)OtaWifi::netCount() << 1) | (OtaWifi::bytesExpected() ? 0x10000u : 0u) |
-                                         (OtaWifi::canTryAgain() ? 2u : 0u) | (OtaCore::restartPending() ? 1u : 0u);
+                                         (OtaWifi::canTryAgain() ? 2u : 0u) | (OtaCore::restartPending() ? 1u : 0u) |
+                                         ((uint32_t)uiUpdatePanels() << 12);
                     if (key != lastKey) {
                         uiUpdateTick(*canvas, now, true);
                         lastKey  = key;
@@ -12673,6 +12732,8 @@ void loop() {
                         break;
                     case UpdateHit::SWITCH:        uiUpdateAskSwitch(true);  break;
                     case UpdateHit::SWITCH_CANCEL: uiUpdateAskSwitch(false); break;
+                    case UpdateHit::QR_SHOW:       uiUpdateShowQr(true);     break;
+                    case UpdateHit::QR_CLOSE:      uiUpdateShowQr(false);    break;
                     case UpdateHit::SWITCH_CONFIRM:
                         uiUpdateAskSwitch(false);
                         if (OtaCore::switchToOther() != OtaCore::Fail::NONE)
@@ -12758,7 +12819,10 @@ void loop() {
             break;
         }
         case AppState::WIFI_NETS: {
-            drawTwoBand([&](TFT_eSPI& t, bool) { uiWifiNetsTick(t, now); });
+            drawTwoBand([&](TFT_eSPI& t, bool) { uiWifiNetsTick(t, now); Theme::drawUndo(t, now); });
+            // The UNDO strip, while it is up, has the bottom of the screen.
+            if (touchJustDown && Theme::undoUp(now) &&
+                Theme::undoTap(tp.x, tp.y, tft.width(), tft.height(), now)) { lastTouch = now; break; }
             if (touchJustDown) {
                 int row = -1;
                 switch (uiWifiNetsHit(*canvas, tp.x, tp.y, &row)) {
@@ -12772,12 +12836,17 @@ void loop() {
                         break;
                     }
                     case WifiNetsHit::REMOVE: {
+                        // Gone at once, with six seconds to take it back on the
+                        // UNDO strip -- in place of the second tap to be sure.
                         const int s = uiWifiNetsSelected();
-                        if (s >= 0 && s < OtaWifi::savedCount() &&
-                            armTwice(0x57490000u | (uint32_t)s, now, "REMOVE THIS NETWORK?")) {
+                        if (s >= 0 && s < OtaWifi::savedCount()) {
+                            strncpy(s_undoA, OtaWifi::savedSsidAt((uint8_t)s), sizeof s_undoA - 1);
+                            s_undoA[sizeof s_undoA - 1] = 0;
+                            if (!OtaWifi::savedPassAt((uint8_t)s, s_undoB, sizeof s_undoB)) s_undoB[0] = 0;
+                            s_undoKind = UndoKind::WIFI;
                             OtaWifi::removeSaved((uint8_t)s);
                             uiWifiNetsSelect(OtaWifi::savedCount() ? (int)OtaWifi::savedUse() : -1);
-                            Theme::showToast("REMOVED", nullptr, Theme::CYAN);
+                            Theme::showUndo("NETWORK REMOVED", undoRemoval);
                         }
                         break;
                     }
@@ -12794,7 +12863,9 @@ void loop() {
             break;
         }
         case AppState::MY_ALERTS: {
-            drawTwoBand([&](TFT_eSPI& t, bool) { uiMyAlertsTick(t, now); });
+            drawTwoBand([&](TFT_eSPI& t, bool) { uiMyAlertsTick(t, now); Theme::drawUndo(t, now); });
+            if (touchJustDown && Theme::undoUp(now) &&
+                Theme::undoTap(tp.x, tp.y, tft.width(), tft.height(), now)) { lastTouch = now; break; }
             if (touchJustDown) {
                 int slot = -1;
                 const int sel = uiMyAlertsSelected();
@@ -12816,10 +12887,13 @@ void loop() {
                         }
                         break;
                     case MyAlertsHit::REMOVE:
-                        if (haveSel && armTwice(0x4D410000u | (uint32_t)sel, now, "REMOVE THIS ALERT?")) {
+                        if (haveSel) {
+                            strncpy(s_undoA, MyAlerts::pattern((uint8_t)sel), sizeof s_undoA - 1); s_undoA[sizeof s_undoA - 1] = 0;
+                            strncpy(s_undoB, MyAlerts::label((uint8_t)sel),   sizeof s_undoB - 1); s_undoB[sizeof s_undoB - 1] = 0;
+                            s_undoKind = UndoKind::ALERT;
                             MyAlerts::remove((uint8_t)sel);
                             uiMyAlertsSelect(MyAlerts::nth(0));
-                            Theme::showToast("REMOVED", nullptr, Theme::CYAN);
+                            Theme::showUndo("ALERT REMOVED", undoRemoval);
                         }
                         break;
                     case MyAlertsHit::BACK: enterSettings(); break;
@@ -13018,13 +13092,15 @@ void loop() {
         }
 #endif
         case AppState::IGNORE_LIST: {
-            drawTwoBand([&](TFT_eSPI& t, bool) { uiIgnoreListTick(t, now); });
+            drawTwoBand([&](TFT_eSPI& t, bool) { uiIgnoreListTick(t, now); Theme::drawUndo(t, now); });
             // Same drag-to-scroll / act-on-release gesture the detection
             // filter uses: committing on press would make a swipe that
             // starts on a REMOVE button fire it before the drag is
             // recognised as a scroll.
             static bool ilActive = false, ilMoved = false;
             static int  ilStartX = 0, ilStartY = 0, ilLastY = -1;
+            if (touchJustDown && Theme::undoUp(now) &&
+                Theme::undoTap(tp.x, tp.y, tft.width(), tft.height(), now)) { lastTouch = now; ilActive = false; break; }
             if (touchJustDown) {
                 ilActive = true; ilMoved = false;
                 ilStartX = tp.x; ilStartY = tp.y; ilLastY = tp.y;
@@ -13050,15 +13126,17 @@ void loop() {
                     if (hit != 0xFF) {
                         lastTouch = now;
                         const uint8_t* mac = IgnoreList::macAt(hit);
-                        if (mac && armTwice(0x49000000u | ((uint32_t)mac[3] << 16) | ((uint32_t)mac[4] << 8) | mac[5],
-                                            now, "UN-IGNORE THIS ONE?")) {
+                        if (mac) {
                             // Copy first: remove() backfills the hole with
                             // the last entry, so the pointer it was read
-                            // from stops meaning what it meant.
-                            uint8_t tmp[6];
-                            memcpy(tmp, mac, 6);
-                            IgnoreList::remove(tmp);
+                            // from stops meaning what it meant. The copy is
+                            // also what UNDO puts back.
+                            memcpy(s_undoMac, mac, 6);
+                            s_undoType = IgnoreList::typeAt(hit);
+                            s_undoKind = UndoKind::IGNORE;
+                            IgnoreList::remove(s_undoMac);
                             uiIgnoreListScroll(0);   // re-clamp after shrink
+                            Theme::showUndo("UN-IGNORED", undoRemoval);
                         }
                     }
                 }
@@ -13106,6 +13184,7 @@ void loop() {
                     // iBeacons ask first, on the way ON only: see
                     // ui_beaconwarn.h for why this one type does.
                     if (hit == DetectionType::IBEACON && !Settings::typeEnabled(hit)) enterBeaconWarn();
+                    else if (hit == DETFILTER_RECORDERS) Settings::toggleRecorders();
                     else if (hit != DetectionType::COUNT) Settings::toggleType(hit);
                 }
                 gestureActive = false;
@@ -13710,11 +13789,11 @@ void loop() {
 #elif defined(ZLX_ESP32_2)
             info.boardName = "ZLX-ESP32-2";
 #elif defined(CYD35C)
-            info.boardName = "cyd35c BETA";
+            info.boardName = "cyd35c";
 #elif defined(CYD40)
             info.boardName = "Hosyond CYD40";
 #elif defined(CYD35)
-            info.boardName = "cyd35 BETA";
+            info.boardName = "cyd35";
 #else
             info.boardName = "cyd";
 #endif

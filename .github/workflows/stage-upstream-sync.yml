@@ -75,6 +75,14 @@ jobs:
           fi
           # These are intentionally fork-owned. Never import upstream CI or
           # replace the public key that existing CYD40 radios trust.
+          # Git cannot restore an unmerged path from a tree that omits it.
+          # First stage the fork's deletions for those paths, then restore
+          # its remaining files and remove any newly added upstream workflows.
+          while IFS= read -r -d '' path; do
+            if ! git cat-file -e "$BASE:$path" 2>/dev/null; then
+              git rm -f -- "$path"
+            fi
+          done < <(git diff --name-only --diff-filter=U -z -- .github/workflows include/ota_pubkey.h)
           git restore --source="$BASE" --staged --worktree -- .github/workflows include/ota_pubkey.h
           # Targeted, one-time resolution of the reviewed v1.52.0 source conflicts.
           # Never apply these rules to a different upstream revision or changed input.
