@@ -78,10 +78,6 @@ static uint16_t dimOf(uint16_t c) { return mix(c, Theme::BG, 42); }
 // strip, so a disagreement puts the last row under it, untappable.
 #define PINNED_BACK_H (Theme::pinnedBackH(screenW))
 
-// Which groups are folded shut. Session-only on purpose: a fold is a "get this
-// out of my way for a minute", not a preference worth surviving a reboot.
-static bool s_folded[7] = { false, false, false, false, false, false, false };
-
 // Whether a watch/hunt target exists. Set every tick from the engine, read by
 // buildDisplayList() -- which has no engine of its own, and is called by the
 // hit test as well as the draw. Same pattern ui_clear.cpp uses for its crowd.
@@ -627,9 +623,6 @@ static uint8_t buildDisplayList(DisplayItem* out) {
             lastGroup = g;
             haveLastGroup = true;
         }
-        // Folded: the heading is still drawn (that is what you tap to unfold),
-        // its rows are not.
-        if (s_folded[(uint8_t)g]) continue;
         out[count].isHeader = false;
         out[count].group = g;
         out[count].row = rows[i];
