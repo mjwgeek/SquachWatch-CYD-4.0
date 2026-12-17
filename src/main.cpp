@@ -191,7 +191,8 @@ static void cydGpsTick(uint32_t now);
 #include "places.h"
 #include "notices.h"
 #include "theme.h"            // the crash card on the splash
-#include "clock.h"            // ...and the ten-minute IGNORE on it
+#include "clock.h"
+#include "scan_num.h"            // ...and the ten-minute IGNORE on it
 
 // Written every second, read once on the next boot. RTC_NOINIT_ATTR is the
 // point: it survives a software reset WITHOUT being zeroed on the way back
@@ -426,6 +427,7 @@ static void drawCrashCard(TFT_eSPI& t) {
 #include "detection.h"
 #include "clock.h"
 #include "ui_desk.h"
+#include "ui_signal.h"
 #include "ui_zone.h"
 #include "december.h"
 #include "ui_wifinets.h"
@@ -489,6 +491,10 @@ static void drawCrashCard(TFT_eSPI& t) {
 #include "board_audio.h"
 #include "signatures.h"
 #include "ota_core.h"
+#if defined(BOOT_SIGNAL)
+#include "updater_screen.h"
+#include <Preferences.h>
+#endif
 #include "ota_ble.h"
 #include "ota_wifi.h"
 #include "ui_update.h"
@@ -619,93 +625,10 @@ static void drawCrashCard(TFT_eSPI& t) {
 #define BL_CH_CAP   1
 #define BL_CH_AWOK  2
 
-// invertDisplay() sets an ABSOLUTE panel state -- it doesn't toggle
-// relative to whatever TFT_INVERSION_ON/OFF a board's user-setup header
-// set at compile time, it just overwrites it. That header define is
-// therefore dead code for actually choosing a board's polarity -- a
-// real bug found on real hardware (AWOK), several rounds of flipping
-// the header setting with zero visible effect, before finding this is
-// the actual control point. Settings::inverted() is a cosmetic
-// per-user theme toggle, unrelated to a given panel's actual required
-// polarity, so every invertDisplay() call XORs the two: this constant
-// is the panel's own baseline, and the user's cosmetic toggle flips
-// relative to it. File-scope (not local to setup()) so the Settings >
-// INVERT row handler in loop() can use the same XOR instead of
-// clobbering this baseline with an absolute call.
-#if defined(WAVESHARE_C5)
-// Waveshare's own ST7789 init sends INVON (0x21). UNCONFIRMED by eye until
-// the board is looked at; INVERT in Settings flips it if wrong.
-constexpr bool PANEL_NEEDS_INVERSION = true;
-#elif defined(RLPHANTOM_R_ALT)
-// The S024R batch that wants ILI9341_2 also wants inversion on: confirmed on
-// the reporter's board (#88), washed-out colours without it.
-constexpr bool PANEL_NEEDS_INVERSION = true;
-#elif defined(TWATCH_S3)
-// Confirmed on the watch 2026-09-22: the ST7789 wants inversion on (as
-// LilyGo's own setup says); false showed every colour inverted.
-constexpr bool PANEL_NEEDS_INVERSION = true;
-#elif defined(SQW_SMALL)
-// M5GFX sets invert for the StickS3's ST7789P3 and the Cardputer's ST7789V2.
-// Confirmed on the stick 2026-10-04.
-constexpr bool PANEL_NEEDS_INVERSION = true;
-#elif defined(WIO_TRACKER_L2_PRO)
-constexpr bool PANEL_NEEDS_INVERSION = true;
-#elif defined(FREENOVE_S3_35)
-// Freenove's init for the 3.5" ST77922 turns inversion on (0x21), which is
-// what QspiTFT::invertDisplay(true) sends. UNCONFIRMED by eye until the
-// board is looked at; INVERT in Settings flips it if wrong.
-constexpr bool PANEL_NEEDS_INVERSION = true;
-#elif defined(FREENOVE_S3)
-// Freenove's own setup for the S3 2.8" (FNK0104AB) turns inversion on, and
-// confirmed on an FNK0104B 2026-09-25: colours right with INVERT untouched.
-constexpr bool PANEL_NEEDS_INVERSION = true;
-#elif defined(MEOWKIT)
-// The maker's own panel setup for the MeowKit's IPS ST7789 turns inversion on.
-constexpr bool PANEL_NEEDS_INVERSION = true;
-#elif defined(TDECK_PLUS)
-// LilyGo's T-Deck setup turns inversion on for its ST7789. UNCONFIRMED by
-// eye until the board is looked at; INVERT in Settings flips it if wrong.
-constexpr bool PANEL_NEEDS_INVERSION = true;
-#elif defined(CYD32C)
-// The same IPS ST7789 as the Freenove 3.2". UNCONFIRMED until looked at;
-// INVERT in Settings flips it if wrong.
-constexpr bool PANEL_NEEDS_INVERSION = true;
-#elif defined(FREENOVE32)
-// Freenove's own setup for the 3.2" turns inversion on. UNCONFIRMED here
-// until the board is looked at; INVERT in Settings flips it if wrong.
-constexpr bool PANEL_NEEDS_INVERSION = true;
-#elif defined(CYD35)
-// UNCONFIRMED on real hardware post-fix: the original port's "true"
-// guess predates discovering the override bug above, so whatever
-// testing produced that value was toggling a header define that does
-// nothing -- not a real confirmation. Trying false first, same as
-// AWOK's ILI9341 (this panel's ST7796 may differ; adjust from live
-// observation).
-constexpr bool PANEL_NEEDS_INVERSION = false;
-#elif defined(AWOK)
-// Confirmed on real hardware: true visibly changed something (proving
-// this, not the dead awok_user_setup.h define, is the actual control
-// point) but looked inverted/wrong. false is the ILI9341's normal
-// (non-inverted) polarity, matching the original CYD board this panel
-// shares a driver with.
-constexpr bool PANEL_NEEDS_INVERSION = false;
-#elif defined(CROWPANEL7)
-// An RGB panel has no inversion register at all; Panel_RGB's invertDisplay()
-// is a no-op and CrowPanelTFT hides it. False keeps the XOR in the Settings
-// handler meaningful rather than pretending a control exists.
-constexpr bool PANEL_NEEDS_INVERSION = false;
-#elif defined(TAB5)
-// A DSI video panel behind M5GFX; the app's INVERT setting has nothing to
-// send, so false keeps the Settings handler's XOR honest.
-constexpr bool PANEL_NEEDS_INVERSION = false;
-#elif defined(WS_C5_35)
-// The Waveshare C5 3.5" ST7796 wants inversion on (Waveshare's own init sends
-// 0x21), validated on this board. As everywhere, the live control point is this
-// constant, not the header's TFT_INVERSION_ON; INVERT in Settings flips it.
-constexpr bool PANEL_NEEDS_INVERSION = true;
-#else
-constexpr bool PANEL_NEEDS_INVERSION = false;
-#endif
+// PANEL_NEEDS_INVERSION, the panel's own colour baseline, and why it is
+// XORed with Settings::inverted(): include/panel_colors.h (the updater
+// draws with the same rules).
+#include "panel_colors.h"
 
 // TFT_eSprite::createSprite() no-ops (returns the existing buffer
 // untouched) if the sprite is already created, so the only way to
@@ -970,31 +893,7 @@ static const uint32_t TRANSITION_MS = 220;
 // reachable as named macros from here (they live in each driver's own
 // TFT_Drivers/<X>_Defines.h, which main.cpp has no normal include path
 // to), so hardcoded directly rather than re-derived by guesswork.
-static const uint8_t MADCTL_CMD = 0x36;
-static const uint8_t MADCTL_MY  = 0x80;
-static const uint8_t MADCTL_MX  = 0x40;
-static const uint8_t MADCTL_MV  = 0x20;
-static const uint8_t MADCTL_BGR = 0x08;
-
-// Per-rotation MX/MY/MV bits (color-order bit excluded, ORed in
-// separately below) -- copied verbatim from this project's vendored
-// TFT_Drivers/<X>_Rotation.h for whichever driver this board actually
-// uses, not re-derived, so a transcription slip can't quietly rotate
-// or mirror the image on some rotation instead of just its color.
-// ILI9341 and ST7796's tables happen to be identical; ST7789's is its
-// own.
-static uint8_t madctlRotationBits(uint8_t rotation) {
-#if defined(ST7789_DRIVER)
-    static const uint8_t BITS[4] = {
-        0, MADCTL_MX | MADCTL_MV, MADCTL_MX | MADCTL_MY, MADCTL_MV | MADCTL_MY
-    };
-#else  // ILI9341_DRIVER or ST7796_DRIVER -- identical rotation table
-    static const uint8_t BITS[4] = {
-        MADCTL_MX, MADCTL_MV, MADCTL_MY, MADCTL_MX | MADCTL_MY | MADCTL_MV
-    };
-#endif
-    return BITS[rotation % 4];
-}
+// MADCTL_* and madctlRotationBits(): include/panel_colors.h
 
 // Same XOR-against-a-compile-time-baseline convention
 // PANEL_NEEDS_INVERSION/Settings::inverted() already uses, for the same
@@ -1402,7 +1301,10 @@ static void extPush() {
 static bool           s_stickKey2Was = false, s_stickKey2Long = false, s_stickKey1Was = false;
 static uint32_t       s_stickKey2At = 0;
 static const uint32_t STICK_HOLD_MS = 600, STICK_SHOW_MS = 8000;
-static const uint32_t TDECK_CURSOR_MS = 15000;   // the T-Deck's highlight, after the ball last moved
+static const uint32_t TDECK_CURSOR_MS = 15000;
+#if SQW_TRACKBALL
+static bool s_tpFromBall = false;   // the last touch read was the ball's, not a finger's
+#endif   // the T-Deck's highlight, after the ball last moved
 // kind 0 presses; 1 scrolls the list down, 2 up; 3 presses and holds
 // for a long press (a LOG row's WATCH/HUNT panel opens on a hold).
 struct StickPt { int16_t x, y; uint8_t kind; };
@@ -2443,6 +2345,19 @@ static uint8_t stickStopsBuild(StickPt* out, uint8_t cap) {
 #endif
     }
 #endif
+#if !defined(SQW_STEPPING_STONE)
+    if (state == AppState::SIGNAL) {
+        // NEWSROOM: nothing to point at on the picture (the ball is the TV's
+        // own buttons there: stickPoll); the remote's keys, lit whole, while
+        // it is up.
+        if (!uiSignalRemoteUp()) return 0;
+        int16_t xs[STICK_STOPS_MAX], ys[STICK_STOPS_MAX], ws[STICK_STOPS_MAX], hs[STICK_STOPS_MAX];
+        const uint8_t k = uiSignalRemoteKeys(xs, ys, ws, hs, cap < STICK_STOPS_MAX ? cap : STICK_STOPS_MAX);
+        for (uint8_t i = 0; i < k; i++) { s_stickRect[n] = { xs[i], ys[i], ws[i], hs[i] }; add(xs[i] + ws[i] / 2, ys[i] + hs[i] / 2); }
+        s_stickRectOn = n > 0;
+        return n;
+    }
+#endif
     add(w / 2, h - 12);                 // BACK, pinned to the bottom edge
     for (int r = 0; r < 3; r++)
         for (int c = 0; c < 4; c++) add(w * (2 * c + 1) / 8, h * (2 * r + 1) / 6);
@@ -2728,6 +2643,34 @@ static TouchPoint stickPoll() {
         }
     }
     if (keys.hot) s_cardHot = keys.hot;
+#endif
+#if SQW_TRACKBALL && !defined(SQW_STEPPING_STONE)
+    // NEWSROOM: the ball is the TV's own buttons. With the remote down, a
+    // press brings it up (and only that: the press that opened it is not also
+    // a press on its first key) and a roll right skips to the next segment;
+    // nothing is drawn over the picture. With it up, its keys are the stops.
+    if (state == AppState::SIGNAL) {
+        static bool swallow = false;
+        if (swallow) {
+            if (keys.press || keys.select) { s_stickKey1Was = keys.press; return tp; }
+            swallow = false;
+        }
+        if (!uiSignalRemoteUp()) {
+            if (keys.select || (keys.press && !s_stickKey1Was)) {
+                uiSignalOpenRemote(now);
+                swallow = true;
+                s_stickStop = 0; s_stickPtsAt = 0; s_stickShownAt = now ? now : 1;
+                lastTouch = now;
+                Serial.println("[keys] newsroom: the remote");
+            } else if (keys.dir == 4) {
+                uiSignalSkip(now);
+                lastTouch = now;
+                Serial.println("[keys] newsroom: next");
+            }
+            s_stickKey1Was = keys.press;
+            return tp;
+        }
+    }
 #endif
     const bool k1 = keys.press;
     if (keys.home) {
@@ -3104,6 +3047,7 @@ static TouchPoint pollTouch() {
 #else
     const bool gotTouch = sampleTouchRaw(a, b);
 #if SQW_TRACKBALL
+    s_tpFromBall = !gotTouch;
     if (!gotTouch) return tdeckBallPoll();   // the trackball's cursor, off the glass
     tdeckBallTouched();
 #elif defined(TOUCH_ON_DISPLAY_BUS) || defined(CYD35R)
@@ -4202,11 +4146,148 @@ static void runTab5ScreenCheck(bool fromSettings) {
 }
 #endif
 
+#if defined(BOOT_SIGNAL)
+// The boot intro ("Cold Open", updater_screen.cpp) plays instead of the waving
+// splash. The whole 6.9 s when the board is switched on or runs a new version
+// for the first time, the 3 s cut when it restarts itself; never after a
+// crash, where the old splash holds the crash card. It borrows the frame
+// buffer, so nothing pushes that buffer while it plays.
+static bool s_bootIntro = false;
+static bool s_introDirect = false;      // borrowing the frame and pushing straight out
+static uint32_t s_bootDrawn = 0;
+#if defined(TAB5) || defined(CROWPANEL7) || defined(FREENOVE_S3_35) || defined(WIO_TRACKER_L2_PRO)
+#define INTRO_FRAME_ONLY 1   // the panel is not on TFT_eSPI's bus: into the frame, or not at all
+#endif
+// PSRAM scratch for drawing into the frame: two strips and the bake. Not on
+// the 3.5in, whose frame is half the screen.
+// The buffer the frame draws into right now. Not frame.getPointer(): TFT_eSprite
+// returns the first buffer it allocated, and the async boards (T-Deck, the S3s,
+// the C5s) swap buffers after every push, so half the frames were drawn where
+// the panel never looked and the opening static kept showing through.
+static uint8_t* frameNow() {
+    uint8_t* p = frame.buf();
+    return p ? p : (uint8_t*)frame.getPointer();
+}
+static uint8_t* s_introMem = nullptr;
+static uint8_t* introMem(size_t& len) {
+    len = (size_t)frame.width() * frame.height() + (size_t)frame.width() * 64;
+#if defined(CYD35) || !defined(BOARD_HAS_PSRAM) && !defined(CONFIG_SPIRAM)
+    return nullptr;
+#else
+    if (!s_introMem && psramFound()) s_introMem = (uint8_t*)heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return s_introMem;
+#endif
+}
+static void introMemFree() { free(s_introMem); s_introMem = nullptr; }
+volatile uint8_t g_consoleIntro = 0;   // INTRO / INTRO SHORT on the console: replay it (1 full, 2 short)
+static void startBootIntro(int force = 0) {
+    if ((crashCardWanted() && !force) || !frameBufferOk || !frame.getPointer()) return;
+#ifdef FIRMWARE_VERSION
+    const char* ver = FIRMWARE_VERSION;
+#else
+    const char* ver = "dev";
+#endif
+    bool full = esp_reset_reason() == ESP_RST_POWERON;
+    {   // the first boot of a new version gets the whole show too
+        Preferences p;
+        if (p.begin("bootintro", false)) {
+            char last[24] = "";
+            p.getString("ver", last, sizeof last);
+            if (strcmp(last, ver) != 0) { full = true; p.putString("ver", ver); }
+            p.end();
+        }
+    }
+    if (force) full = force == 1;
+    FramePush::asyncWait();
+    // Two ways to draw it. With PSRAM (and on every board whose panel is not
+    // on TFT_eSPI's own bus: the 7in, the Tab5, the QSPI panels) it draws into
+    // the frame from a PSRAM scratch and the loop's usual push sends it.
+    // Otherwise it borrows the frame as its scratch and pushes straight out.
+    size_t len = 0;
+    uint8_t* mem = introMem(len);
+    if (mem) {
+        UpdScreen::setFrameTarget(frameNow(), frame.width(), frame.height());
+        s_bootIntro = UpdScreen::beginBoot(tft, mem, len, full, ver);
+        s_introDirect = false;
+        transitionStart = millis() - TRANSITION_MS;   // no glitch wipe over the intro
+    } else {
+#if defined(INTRO_FRAME_ONLY)
+        s_bootIntro = false;
+#else
+        UpdScreen::setFrameTarget(nullptr, 0, 0);
+        s_bootIntro = UpdScreen::beginBoot(tft, (uint8_t*)frame.getPointer(), (size_t)frame.width() * frame.height(), full, ver);
+        s_introDirect = true;
+#endif
+    }
+    if (!s_bootIntro) introMemFree();
+    s_bootDrawn = 0;
+    Serial.printf("[boot] intro: %s%s\n", s_bootIntro ? (full ? "full" : "short") : "could not start", s_bootIntro ? (s_introDirect ? ", direct" : ", into the frame") : "");
+}
+static void endBootIntro() {
+    UpdScreen::endBoot();
+    UpdScreen::setFrameTarget(nullptr, 0, 0);
+    introMemFree();
+    FramePush::invalidate();   // the panel no longer shows what the buffer last held
+    s_bootIntro = false;
+}
+
+// The broadcast while SquachWatch downloads its own update (WiFi), on the
+// boards that do that themselves: everything but the updater-layout classic
+// boards, whose updater draws it. Into the frame, so PSRAM only; the plain
+// update screen otherwise, and for picking a network, failures and BLE.
+static bool s_updCast = false;
+static uint32_t s_updCastStart = 0, s_updCastDrawn = 0;
+static void updCastEnd() {
+    if (!s_updCast) return;
+    UpdScreen::endInApp();
+    UpdScreen::setFrameTarget(nullptr, 0, 0);
+    introMemFree();
+    FramePush::invalidate();
+    s_updCast = false;
+}
+static bool updCastTick(uint32_t now) {
+    using S = OtaWifi::State;
+    const S st = OtaWifi::state();
+    if (!(st == S::DOWNLOADING || st == S::VERIFYING || st == S::DONE) || !frameBufferOk || !frame.getPointer()) { updCastEnd(); return false; }
+    if (!s_updCast) {
+        size_t len = 0;
+        uint8_t* mem = introMem(len);
+        if (!mem) return false;
+#ifdef FIRMWARE_VERSION
+        const char* from = FIRMWARE_VERSION;
+#else
+        const char* from = "this version";
+#endif
+        UpdScreen::setFrameTarget(frameNow(), frame.width(), frame.height());
+        if (!UpdScreen::beginInApp(tft, mem, len, from, OtaWifi::latestVersion())) {
+            UpdScreen::setFrameTarget(nullptr, 0, 0);
+            introMemFree();
+            return false;
+        }
+        s_updCast = true;
+        s_updCastStart = now;
+        s_updCastDrawn = 0;
+        Serial.println("[upd] the broadcast, in SquachWatch");
+    }
+    UpdScreen::set(st == S::DOWNLOADING ? UpdScreen::Moment::DOWN : st == S::VERIFYING ? UpdScreen::Moment::CHECK : UpdScreen::Moment::DONE);
+    UpdScreen::progress(OtaWifi::bytesReceived(), OtaWifi::bytesExpected());
+    {   // every pass, like the intro: the loop pushes (and swaps) every pass
+        s_updCastDrawn = now;
+        UpdScreen::setFrameTarget(frameNow(), frame.width(), frame.height());   // the current buffer (async boards swap)
+        UpdScreen::drawInApp(now - s_updCastStart);
+    }
+    return true;
+}
+#endif
+
 static void enterBoot() {
     state = AppState::BOOT;
     bootStart = millis();
     transitionStart = bootStart;
     uiBootInit(*canvas);
+#if defined(BOOT_SIGNAL)
+    startBootIntro();
+#endif
 #if defined(CYD35)
     clearSharedFrameBuffer();
 #endif
@@ -4353,6 +4434,10 @@ static bool beginWifiUpdate();
 // An ALERT opened from the desk's small card goes back to the desk when it
 // is dismissed, not to CLEAR. Set in enterAlert(), spent here.
 static bool s_backToDesk = false;
+static bool s_backToSignal = false;   // a card opened from SIGNAL MODE goes back to the show
+static bool s_logFromSignal = false;  // the LOG opened from the show's IN RANGE: its BACK is the show
+static void enterSignal();
+volatile bool g_consoleSignal = false;   // SIGNAL on the console: into the show, as MODE would
 static void enterDesk();
 #if SQUACH_LORA && (defined(TDECK_PLUS) || defined(WIO_TRACKER_L2_PRO))
 // The same for an ALERT that popped over the LORA page, its settings or the
@@ -4389,6 +4474,8 @@ static bool onRawScanScreen() {
 }
 static void enterClear() {
     s_logClearArmedAt = 0;          // a CLR armed on LOG does not outlive it
+    if (s_logFromSignal) { s_logFromSignal = false; s_backToSignal = true; }   // out of the LOG the show opened: back to the show
+    if (!s_backToSignal) Settings::signalActive(false);   // the main screen is the screen now, unless a card is on its way back to the show
     Theme::setLogClearArmed(false);
 #if SENSE_ARENA
     senseArenaLeave();
@@ -4398,6 +4485,7 @@ static void enterClear() {
     if (Security::locked()) { enterLocked(); return; }
     restoreFrameBuffer();   // lent to a download that did not end in a restart
     if (s_backToDesk) { s_backToDesk = false; enterDesk(); return; }
+    if (s_backToSignal) { s_backToSignal = false; enterSignal(); return; }
 #if SQUACH_LORA && (defined(TDECK_PLUS) || defined(WIO_TRACKER_L2_PRO))
     if (s_backToLora != AppState::CLEAR) {
         const AppState to = s_backToLora;
@@ -4534,6 +4622,7 @@ static void enterAlert(const Detection& d) {
     }
     s_snoozeStep = 0;
     s_backToDesk = (state == AppState::DESK) || (state == AppState::CLEAR && s_fob);
+    s_backToSignal = (state == AppState::SIGNAL);
 #if SQUACH_LORA && (defined(TDECK_PLUS) || defined(WIO_TRACKER_L2_PRO))
     s_backToLora = onLoraPage() ? state : AppState::CLEAR;
 #endif
@@ -4794,6 +4883,7 @@ static void enterSettings() {
 }
 
 static void enterDesk() {
+    Settings::signalActive(false);   // the desk is the screen now, not the show
 #if defined(STICKS3)
     // FOB MODE takes desk mode's place on the StickS3: the main screen with
     // nothing on it but Squachy, the counters and the alerts. It keeps desk
@@ -4812,6 +4902,31 @@ static void enterDesk() {
     transitionStart = millis();
     uiDeskInit(*canvas);
 }
+
+// SIGNAL MODE: the broadcast as a home screen (ui_signal.h). The fourth stop
+// on MODE, after TERMINAL MODE.
+static void enterSignal() {
+    s_backToSignal = false;
+    s_logFromSignal = false;
+#if defined(SQW_STEPPING_STONE)
+    // The old two-slot build has no show (extra_script.py): MODE goes
+    // straight back to the main screen, and a remembered show is forgotten.
+    Settings::signalActive(false);
+    enterClear();
+    return;
+#endif
+    Settings::deskActive(false);
+    Settings::signalActive(true);
+    Theme::releaseClockBackdrop();
+    state = AppState::SIGNAL;
+    transitionStart = millis();
+#if !defined(SQW_STEPPING_STONE)
+    uiSignalInit(*canvas);
+#endif
+}
+#if defined(SQW_AD_LAB)
+void simEnterSignal() { enterSignal(); }   // the Ad Lab in the browser emulator
+#endif
 
 #if defined(SENSE_CYD_APP)
 // HUMAN SENSING: the CYD's own radio, borrowed from the detector while this
@@ -4989,6 +5104,12 @@ static void autoUpdateTick(uint32_t now) {
             // Bluetooth is already gone, so this restarts the board.
             s_auto.active = false;
             if (!OtaWifi::end()) { engine.stopUpdateRadio(); enterClear(); }
+        } else if (OtaWifi::moving() && strcmp(s_nudge.from, "the bench") != 0) {
+            // This update also moves the board to the roomier layout
+            // (ota_move.h). That has one moment where a power cut costs a USB
+            // reinstall, so a person reads the warning and taps it: the READY
+            // screen stays up with MOVE + UPDATE instead of installing itself.
+            s_auto.active = false;
         } else {
             MeshTalk::markNudged();
             lendFrameToDownload();
@@ -5123,8 +5244,9 @@ static bool s_passForNets = false;
 // screen for every other one. Where anything that took the screen over goes
 // when it is done -- the update window, and BINGO's OK.
 static void goHome() {
-    if (Settings::deskWanted()) enterDesk();
-    else                        enterClear();
+    if (Settings::signalWanted())    enterSignal();
+    else if (Settings::deskWanted()) enterDesk();
+    else                             enterClear();
 }
 
 // The corner buttons (gear, rotate, padlock) take a 55x50 box round a 28x20
@@ -7350,7 +7472,12 @@ void setup() {
     bool bootCheckRan = false;
     if (takeBootCheckSkip()) {
         Serial.println("[ota] boot check skipped: the frame buffer failed after the last one");
+#if defined(SQW_BENCH_BOOTCHECK)
+    // Bench: the boot check runs whatever UPDATE CHECK says (the refresh test).
+    } else if (!Security::locked() && OtaCore::available() && OtaWifi::hasSaved()) {
+#else
     } else if (Settings::updateCheck() && !Security::locked() && OtaCore::available() && OtaWifi::hasSaved()) {
+#endif
         bootCheckRan = true;
         // The backlight down first, for the same reason it goes down at the
         // radio start below: WiFi's RF calibration plus a full backlight is
@@ -7373,6 +7500,7 @@ void setup() {
         ledcWrite(BL_CH_CAP,  24);
         ledcWrite(BL_CH_AWOK, 24);
 #endif
+#if defined(CYD40)
         tft.fillScreen(Theme::BG);
         tft.setTextSize(1);
         tft.setTextWrap(false);
@@ -7382,6 +7510,39 @@ void setup() {
         tft.print(m);
         OtaWifi::bootCheck(9000);
         tft.fillScreen(Theme::BG);
+#else
+        // The frame does not exist yet on the 3.5", so that board checks
+        // without the message rather than with a garbled one.
+        if (panelTextOk()) {
+            PANEL.fillRect(0, 0, tft.width(), tft.height(), Theme::BG);
+            PANEL.setTextSize(1);
+            PANEL.setTextWrap(false);
+            PANEL.setTextColor(Theme::CYAN, Theme::BG);
+            const char* m = "CHECKING FOR UPDATES...";
+            PANEL.setCursor((tft.width() - PANEL.textWidth(m)) / 2, tft.height() / 2 - 4);
+            PANEL.print(m);
+            panelShow();
+        }
+        // A refresh of the updater (once, after a release whose close-ups
+        // it lacks) says so on the same screen.
+        OtaWifi::setNoteHook([](const char* m) {
+            if (!panelTextOk()) return;
+            PANEL.fillRect(0, 0, tft.width(), tft.height(), Theme::BG);
+            PANEL.setTextSize(1);
+            PANEL.setTextWrap(false);
+            PANEL.setTextColor(Theme::CYAN, Theme::BG);
+            PANEL.setCursor((tft.width() - PANEL.textWidth(m)) / 2, tft.height() / 2 - 4);
+            PANEL.print(m);
+            const char* sub = "KEEP IT PLUGGED IN IF YOU CAN";
+            PANEL.setTextColor(Theme::VAPOR_PURPLE, Theme::BG);
+            PANEL.setCursor((tft.width() - PANEL.textWidth(sub)) / 2, tft.height() / 2 + 10);
+            PANEL.print(sub);
+            panelShow();
+        });
+        OtaWifi::bootCheck(9000);
+        OtaWifi::setNoteHook(nullptr);
+        if (panelTextOk()) { PANEL.fillRect(0, 0, tft.width(), tft.height(), Theme::BG); panelShow(); }
+#endif
     }
 #endif
 
@@ -8824,7 +8985,7 @@ static void cydGpsLogBackfill(uint32_t nowMs) {
             head[got] = 0;
             if (got > 30 && !memcmp(head, GPSLOG_WAIT, 20) && !memcmp(head + 20, "  up ", 5)) {
                 unsigned h = 0, m = 0, sec = 0;
-                if (sscanf(head + 25, "%u:%u:%u", &h, &m, &sec) == 3) {
+                unsigned hms[3]; if (ScanNum::uints(head + 25, hms, 3, ':') && ((h = hms[0]), (m = hms[1]), (sec = hms[2]), true)) {
                     const uint32_t u = h * 3600u + m * 60u + sec;
                     char stamp[21];
                     gpsLogStamp(stamp, nowEpoch - (upNow > u ? upNow - u : 0));
@@ -9518,6 +9679,7 @@ void loop() {
     Clock::pollSerial();
     runtimeTick(millis());
     Encounters::runTick(millis());      // running time towards the next free roll
+    if (state != AppState::SIGNAL) Pet::cameoFree();   // the show's spokespet layer, 4 KB, only while the show is up
 #if defined(ESP32) && !defined(TWATCH_S3)
 #if SQW_BOOT_BTN
     bootButtonTick(millis());
@@ -9620,7 +9782,7 @@ void loop() {
 #endif
     Clock::tick(now);   // the note to self, when it is due
 #if SQUACH_MESH && defined(BENCH_TOOLS)
-    if (g_benchUpdateNow && (state == AppState::CLEAR || state == AppState::DESK)) {
+    if (g_benchUpdateNow && (state == AppState::CLEAR || state == AppState::DESK || state == AppState::SIGNAL)) {
         // Waits for the main screen rather than barging in from wherever the
         // board happens to be -- the same place a person would start from.
         g_benchUpdateNow = false;
@@ -10383,6 +10545,23 @@ void loop() {
         Squachy::wearForBench(g_consoleOutfit);
         Serial.printf("[outfit] bench %d until the next boot\n", (int)g_consoleOutfit);
     }
+#if defined(BOOT_SIGNAL)
+    if (g_consoleIntro) {   // replay the boot intro, then on to the home screen as after a boot
+        const int f = g_consoleIntro; g_consoleIntro = 0;
+        if (state == AppState::CLEAR || state == AppState::DESK) {
+            state = AppState::BOOT; bootStart = millis(); transitionStart = bootStart;
+            startBootIntro(f);
+            if (!s_bootIntro) enterClear();
+        }
+    }
+#endif
+    if (g_consoleSignal) {   // SIGNAL: the show, from any home screen
+        g_consoleSignal = false;
+        if (state == AppState::CLEAR || state == AppState::DESK || state == AppState::SIGNAL) {
+            if (Settings::boringMode()) Settings::toggleBoringMode();
+            enterSignal();
+        }
+    }
     if (g_consoleXyzzy) {
         g_consoleXyzzy = false;
         Theme::summonXyzzy();
@@ -10727,6 +10906,31 @@ void loop() {
 #endif
     switch (state) {
         case AppState::BOOT: {
+            bool introOver = false;
+#if defined(BOOT_SIGNAL)
+            if (s_bootIntro) {
+                static uint16_t frames = 0;
+                // Into the frame, it draws on every pass: the loop pushes the
+                // frame on every pass, and the async boards swap buffers each
+                // time, so a pass without a draw shows the buffer before last.
+                if (!s_introDirect || now - s_bootDrawn >= 33) {   // direct: up to ~30 frames a second
+                    s_bootDrawn = now;
+                    // `now` was read at the top of the loop; the replay can start after it
+                    const uint32_t el = (int32_t)(now - bootStart) < 0 ? 0 : now - bootStart;
+                    // The frame swaps buffers after every push on the async
+                    // boards (T-Deck, C5s): draw into the current one.
+                    if (!s_introDirect) UpdScreen::setFrameTarget(frameNow(), frame.width(), frame.height());
+                    if (!UpdScreen::drawBoot(el)) introOver = true; else frames++;
+                }
+                bool tapped = false;
+                if (touchJustDown && now - bootStart > 300) { introOver = tapped = true; lastTouch = now; }   // a tap skips it
+                if (!introOver) break;
+                Serial.printf("[boot] intro over at %lu ms, %u frames%s\n", (unsigned long)(now - bootStart), (unsigned)frames, tapped ? " (tapped)" : "");
+                frames = 0;
+                endBootIntro();
+            } else
+#endif
+            {
 #if defined(CYD35)
             if (frameBufferOk) {
                 // Same two-pass half-height `frame` trick CLEAR uses --
@@ -10748,10 +10952,11 @@ void loop() {
                 uiBootTick(tft, now);
             }
 #else
-            uiBootTick(*canvas, now);
-            if (crashCardWanted()) drawCrashCard(*canvas);
+                uiBootTick(*canvas, now);
+                if (crashCardWanted()) drawCrashCard(*canvas);
 #endif
-            bool leave = uiBootDone(bootStart, crashCardWanted() ? 9000 : 3000);
+            }
+            bool leave = introOver || uiBootDone(bootStart, crashCardWanted() ? 9000 : 3000);
             if (leave) {
                 // First-ever boot only -- goes straight into the normal
                 // onboarding overlay once this screen's own DONE button
@@ -10766,6 +10971,7 @@ void loop() {
                 // Switched off with HUMAN SENSING up: straight back to it.
                 else if (Settings::sensing() && !Security::locked()) enterSensing();
 #endif
+                else if (Settings::signalWanted()) enterSignal();   // switched off on the show: back to it
                 else if (Settings::deskWanted())  enterDesk();   // switched off on the desk: back to it
                 else                              enterClear();
             }
@@ -11404,11 +11610,13 @@ void loop() {
 #if defined(STICKS3)
                     enterDesk();                       // FOB MODE: the StickS3 has no desk
 #else
-                    // MODE: normal -> desk -> TERMINAL MODE -> normal. The desk's
-                    // own MODE button takes the middle step.
+                    // MODE: normal -> desk -> TERMINAL MODE -> SIGNAL MODE -> normal.
+                    // The desk's own MODE button takes the second step; the
+                    // show's MODE chip takes the last.
                     if (Settings::boringMode()) {
                         Settings::toggleBoringMode();
-                        Theme::showToast("NORMAL MODE", "Squachy's back", Theme::CYAN);
+                        enterSignal();
+                        Theme::showToast("NEWSROOM", "MODE again for Squachy", Theme::PINK);
                     } else {
                         enterDesk();
                         if (state == AppState::DESK)
@@ -11687,9 +11895,23 @@ void loop() {
             const bool tapped   = tp.valid && (now - lastTouch) > TOUCH_DEBOUNCE_MS &&
                                   uiOutfitUnlockDismissable(now);
             if (tapped || timedOut) {
-                if (tapped) lastTouch = now;
-                // Straight into the next one if two were earned at once,
-                // rather than bouncing through CLEAR between them.
+                if (tapped) {
+                    lastTouch = now;
+                    // A tap means "got it" for all of them. With several
+                    // earned at once (a stretch in SIGNAL MODE, which shows
+                    // no cards, can bank a few) each tap used to open the
+                    // next card on a fresh timer, which read as the card
+                    // refusing to go. They are all still unlocked and in
+                    // OUTFITS; the toast says how many more there were.
+                    uint8_t idx, more = 0;
+                    while (Squachy::consumeOutfitUnlock(idx)) more++;
+                    if (Squachy::consumePetUnlockCard()) more++;
+                    enterClear();
+                    if (more) { char m[32]; snprintf(m, sizeof m, "+%u MORE UNLOCKED", (unsigned)more); Theme::showToast(m, "SEE OUTFITS", Theme::AMBER, 2500); }
+                    break;
+                }
+                // Timed out: straight into the next one if two were earned at
+                // once, rather than bouncing through CLEAR between them.
                 if (!maybeEnterOutfitUnlock()) enterClear();
             }
             break;
@@ -12675,6 +12897,11 @@ void loop() {
                 // rows while they were still being drawn. Through the bands it
                 // is buffered like everything else, and a screen that is not
                 // changing sends no rows at all.
+#if defined(BOOT_SIGNAL)
+                if (updCastTick(now)) {
+                    // the broadcast is in the frame; the loop's push sends it
+                } else
+#endif
                 if (frameBufferOk) {
                     drawTwoBand([&](TFT_eSPI& t, bool) { uiUpdateTick(t, now); });
                 } else {
@@ -12697,7 +12924,12 @@ void loop() {
             autoUpdateTick(now);
 #endif
             // touchJustDown, not the debounce timer: lastTouch is pinned above.
-            if (touchJustDown) {
+            // Not over the broadcast: its screen has no buttons to hit.
+            if (touchJustDown
+#if defined(BOOT_SIGNAL)
+                && !s_updCast
+#endif
+                ) {
                 int netIndex = -1;
                 switch (uiUpdateHitTest(*canvas, tp.x, tp.y, &netIndex)) {
                     case UpdateHit::WIFI_START:
@@ -13743,6 +13975,119 @@ void loop() {
             }
             break;
         }
+#if !defined(SQW_STEPPING_STONE)
+        case AppState::SIGNAL: {
+            // SIGNAL MODE: the broadcast (ui_signal.h). A fresh catch cuts in
+            // as BREAKING, or takes the screen outright when DESK ALERT is
+            // FULL SCREEN, as the desk does.
+            if (now - transitionStart > 1500 && OtaCore::takeAvailableNotice()) {
+                enterSysProps();
+                break;
+            }
+            {
+                const Detection* latest = freshCatch(now);
+                if (latest &&
+                    latest->conf >= Settings::minConfidence() && !IgnoreList::silenced(latest->mac) &&
+                    alertMayInterrupt(*latest)) {
+                    lastAlertType = latest->type;
+                    // FULL SCREEN alerts still wait for the credits on movie night,
+                    // unless it's a tag following you (the show queues the rest).
+                    if (Settings::deskAlertFull() && !uiSignalMovieHolds(*latest)) {
+                        uiAlertSetRedacted(false);
+                        enterAlert(*latest);
+                        break;
+                    }
+                    squachyCatch(latest->type, latest->mac, latest->hits, latest->rssi, latest->conf);
+                    uiSignalBreaking(*latest, now);
+                }
+            }
+            // The tape look works on the pixels: hand it the frame's buffer
+            // when the frame is one full-screen 8-bit buffer.
+#if defined(CYD35)
+            uiSignalSetBuffer(nullptr, 0, 0);
+#else
+            {
+                uint8_t* fb = frameBufferOk && canvas == &frame && frame.created() && frame.getColorDepth() == 8 ? frame.buf() : nullptr;
+                const bool tapeOk = fb && frame.bufW() == tft.width() && frame.bufH() == tft.height();
+                if (tapeOk) uiSignalSetBuffer(fb, tft.width(), tft.height());
+                else uiSignalSetBuffer(nullptr, 0, 0);
+                static uint32_t s_tapeSaid = 0;
+                if (s_tapeSaid != transitionStart) {
+                    s_tapeSaid = transitionStart;
+                    Serial.printf("[signal] tape %s (frame %dx%d %d-bit, screen %dx%d)\n", tapeOk ? "on" : "OFF",
+                                  frame.created() ? frame.bufW() : 0, frame.created() ? frame.bufH() : 0, (int)frame.getColorDepth(), tft.width(), tft.height());
+                }
+            }
+#endif
+            drawTwoBand([&](TFT_eSPI& t, bool advance) {
+                uiSignalTick(t, now, engine, advance);
+                Theme::drawToast(t, now);
+            });
+            if (uiSignalSleepDue()) {
+                // The sleep timer ran out and the show signed off.
+                Settings::signalActive(false);
+                enterClear();
+                Theme::showToast("GOOD NIGHT", "1337 signing off", Theme::CYAN);
+                break;
+            }
+            {   // Held anywhere for 1.5 s: out of the show, whatever is on it. The
+                // sure way back to the main screen, wherever MODE happens to be.
+                static uint32_t holdAt = 0; static bool held = false;
+#if SQW_TRACKBALL
+                const bool ballHold = s_tpFromBall;   // the ball held is POCKET MODE, not a way out
+#else
+                const bool ballHold = false;
+#endif
+                if (!tp.valid || ballHold) { holdAt = 0; held = false; }
+                else if (touchJustDown) { holdAt = now ? now : 1; held = false; }
+                else if (holdAt && !held && now - holdAt >= 1500) {
+                    held = true; lastTouch = now;
+                    Settings::signalActive(false);
+                    enterClear();
+                    Theme::showToast("NORMAL MODE", "Held to leave the show", Theme::CYAN);
+                    break;
+                }
+            }
+            if (touchJustDown && tp.valid && (now - lastTouch) > TOUCH_DEBOUNCE_MS) {
+                if (uiSignalTap(tp.x, tp.y, now)) {
+                    // The remote, the call-in line, or YAH, I KNOW.
+                    lastTouch = now;
+                    uint8_t km[6];
+                    if (uiSignalTakeSnooze(km)) {
+                        if (IgnoreList::snooze(km, IgnoreList::SnoozeDuration::HOUR_1)) Theme::showToast("SNOOZED", "This one, for an hour", Theme::AMBER);
+                        else Theme::showToast("SNOOZED", "Snooze list full", Theme::AMBER);
+                    }
+                } else if (uiSignalHitRange(tp.x, tp.y)) {
+                    // IN RANGE: the log of what's here. Its BACK is the show.
+                    lastTouch = now;
+                    s_logFromSignal = true;
+                    enterLog();
+                } else if (uiSignalHitMode(tp.x, tp.y, tft.width(), tft.height())) {
+                    // MODE: the step after the show is the main screen.
+                    lastTouch = now;
+                    Settings::signalActive(false);
+                    enterClear();
+                    Theme::showToast("NORMAL MODE", "Squachy's back", Theme::CYAN);
+                } else if (uiSignalHitMonitor(tp.x, tp.y)) {
+                    // The guest's real card. The show keeps a copy of the
+                    // guest; the row is found again by its MAC.
+                    lastTouch = now;
+                    const uint8_t* mac = uiSignalStoryMac();
+                    const Detection* d = nullptr;
+                    for (uint8_t i = 0; mac && i < engine.logCount(); i++) {
+                        const Detection* e = engine.logAt(i);
+                        if (e && !memcmp(e->mac, mac, 6)) { d = e; break; }
+                    }
+                    if (d) { uiAlertSetRedacted(false); enterAlert(*d); }
+                } else {
+                    // Anywhere else: the remote comes up. Its NEXT skips.
+                    lastTouch = now;
+                    uiSignalOpenRemote(now);
+                }
+            }
+            break;
+        }
+#endif
         case AppState::DIAGNOSTICS: {
             DiagnosticsInfo info;
             {
@@ -13965,10 +14310,15 @@ void loop() {
 #if SENSE_ARENA
     // Sensing pushes its own two bands (drawTwoBand); half the buffer is not
     // a picture.
-    if (frameBufferOk && !s_senseArenaOn) {
+    if (frameBufferOk && !s_senseArenaOn
 #else
-    if (frameBufferOk) {
+    if (frameBufferOk
 #endif
+#if defined(BOOT_SIGNAL)
+        // the boot intro has the frame buffer on loan and draws itself
+        && !(s_bootIntro && s_introDirect)
+#endif
+        ) {
         if (now - transitionStart < TRANSITION_MS) {
             Theme::drawTransitionGlitch(frame, now - transitionStart, TRANSITION_MS);
         }
