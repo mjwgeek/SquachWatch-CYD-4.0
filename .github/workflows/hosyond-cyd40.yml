@@ -40,6 +40,30 @@ jobs:
           grep -Fq 'Settings::soundVolume()' src/board_audio.cpp
       - name: Compile firmware
         run: pio run -e ${{ matrix.environment }}
+      - name: Verify dual-slot production OTA layout
+        env:
+          BUILD_ENV: ${{ matrix.environment }}
+        run: |
+          python - <<'PY'
+          import os, struct
+          from pathlib import Path
+          root = Path('.pio/build') / os.environ['BUILD_ENV']
+          data = (root / 'partitions.bin').read_bytes()
+          expected = {'nvs': (0x9000, 0x5000), 'otadata': (0xe000, 0x2000),
+                      'app0': (0x10000, 0x1e0000), 'app1': (0x1f0000, 0x1e0000)}
+          parts = {}
+          for off in range(0, len(data) - 31, 32):
+              magic, typ, sub, start, size, label, flags = struct.unpack_from('<HBBII16sI', data, off)
+              if magic != 0x50aa:
+                  break
+              parts[label.split(b'\0',1)[0].decode()] = (start,size)
+          assert all(parts.get(k) == v for k,v in expected.items()), parts
+          image = (root / 'firmware.bin').stat().st_size
+          assert 0 < image <= min(parts['app0'][1], parts['app1'][1]), image
+          assert (root / 'bootloader.bin').stat().st_size > 0
+          assert '#define OTA_PUBKEY_IS_TEST 0' in Path('include/ota_pubkey.h').read_text()
+          print(f'Production OTA layout verified, image {image} bytes, free {0x1e0000-image} bytes')
+          PY
       - name: Collect flash components
         run: |
           mkdir -p artifacts
