@@ -50,7 +50,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote add squachwatch-upstream https://github.com/skizzophrenic/SquachWatch-CYD.git
-          git fetch --no-tags squachwatch-upstream master
+          for attempt in 1 2 3; do
+            if git fetch --no-tags squachwatch-upstream master; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep "$((attempt * 10))"
+          done
           BASE="$(git rev-parse HEAD)"
           UPSTREAM="$(git rev-parse FETCH_HEAD)"
           # First integrate the reviewed Dec 12 revision, even if upstream
@@ -63,6 +67,20 @@ jobs:
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
           echo "upstream=$UPSTREAM" >> "$GITHUB_OUTPUT"
           echo "Fork: $BASE; upstream: $UPSTREAM"
+          # Keep durable blocker state in a fork-owned, non-production ref.
+          # Issues are disabled on this fork. No secrets or firmware live here.
+          STATE_REF=refs/heads/ci/hosyond-upstream-blocked
+          state="$(git ls-remote --heads origin "$STATE_REF")"
+          if [ -n "$state" ] && [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            git fetch --no-tags origin "$STATE_REF"
+            if git show FETCH_HEAD:blocked.txt | grep -Fxq "$BASE / $UPSTREAM"; then
+              echo "changed=false" >> "$GITHUB_OUTPUT"
+              echo "deferred=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::Known blocked merge; no publication. Manual dispatch or a new revision retries."
+              echo "Known blocked input: see [review report]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/ci/hosyond-upstream-blocked/report.md). Last known good firmware stays online." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
           if git merge-base --is-ancestor "$UPSTREAM" "$BASE"; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "No new upstream commits."
@@ -245,7 +263,7 @@ jobs:
             git add -- src/main.cpp
           fi
           if test -n "$(git diff --name-only --diff-filter=U)"; then
-            echo "::error::Upstream requires manual conflict resolution; master and Pages left untouched."
+            echo "::warning::Upstream requires manual conflict resolution; master and Pages left untouched."
             git diff --name-only --diff-filter=U | tee "$RUNNER_TEMP/hosyond-conflicts.txt"
             git diff --cc --no-color > "$RUNNER_TEMP/hosyond-conflict-hunks.patch"
             git diff --cc --stat
@@ -256,7 +274,12 @@ jobs:
               cat "$RUNNER_TEMP/hosyond-conflicts.txt"
               echo '~~~'
             } >> "$GITHUB_STEP_SUMMARY"
-            exit 1
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "deferred=true" >> "$GITHUB_OUTPUT"
+            echo "blocked=true" >> "$GITHUB_OUTPUT"
+            echo "reason=Source merge conflicts" >> "$GITHUB_OUTPUT"
+            git merge --abort
+            exit 0
           fi
           # Dec 12 upstream corner handling uses a counter hit-test whose
           # implementation exists in the fork but whose declaration was removed.
@@ -276,6 +299,20 @@ jobs:
               header.write_text(src)
           PY
             git add -- include/ui_clear.h
+          fi
+          # A clean textual merge is not sufficient for an OTA protocol or
+          # partition migration. Keep the current production recovery path until
+          # a maintainer has reviewed and tested these changes on real hardware.
+          if ! git diff --cached --quiet "$BASE" -- src/ota_core.cpp src/ota_wifi.cpp include/ota_core.h include/ota_wifi.h include/ota_pubkey.h ':(glob)**/partitions*.csv' tools/sign_firmware.py; then
+            git diff --cached --name-only "$BASE" -- src/ota_core.cpp src/ota_wifi.cpp include/ota_core.h include/ota_wifi.h include/ota_pubkey.h ':(glob)**/partitions*.csv' tools/sign_firmware.py > "$RUNNER_TEMP/hosyond-conflicts.txt"
+            git diff --cached "$BASE" -- src/ota_core.cpp src/ota_wifi.cpp include/ota_core.h include/ota_wifi.h include/ota_pubkey.h ':(glob)**/partitions*.csv' tools/sign_firmware.py > "$RUNNER_TEMP/hosyond-conflict-hunks.patch"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "deferred=true" >> "$GITHUB_OUTPUT"
+            echo "blocked=true" >> "$GITHUB_OUTPUT"
+            echo "reason=OTA or partition migration requires hardware review" >> "$GITHUB_OUTPUT"
+            git merge --abort
+            echo "::warning::OTA or partition migration deferred; production unchanged."
+            exit 0
           fi
           # Detect accidental loss of critical fork-specific integrations.
           for path in include/cyd40_user_setup.h include/board_audio.h src/board_audio.cpp \
@@ -299,7 +336,7 @@ jobs:
           git merge-base --is-ancestor "$BASE" HEAD
           git merge-base --is-ancestor "$UPSTREAM" HEAD
       - name: Archive conflict report for targeted resolution
-        if: failure() && steps.sync.outcome == 'failure'
+        if: always() && (steps.sync.outputs.blocked == 'true' || steps.sync.outcome == 'failure')
         uses: actions/upload-artifact@v4
         with:
           name: hosyond-upstream-conflict-report
@@ -308,13 +345,60 @@ jobs:
             ${{ runner.temp }}/hosyond-conflict-hunks.patch
           if-no-files-found: ignore
           retention-days: 14
+      - name: Record review-required sync in durable blocker ref
+        if: steps.sync.outputs.blocked == 'true'
+        env:
+          BASE_SHA: ${{ steps.sync.outputs.base }}
+          UPSTREAM_SHA: ${{ steps.sync.outputs.upstream }}
+          REASON: ${{ steps.sync.outputs.reason }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          STATE_REF=refs/heads/ci/hosyond-upstream-blocked
+          body="$RUNNER_TEMP/hosyond-blocked-report.md"
+          {
+            echo '# CYD40 upstream sync: review required'
+            echo
+            echo "Blocked input: $BASE_SHA / $UPSTREAM_SHA"
+            echo
+            echo "Reason: $REASON"
+            echo
+            echo 'Production master, signed OTA firmware and Pages were not changed.'
+            echo 'Resolve the listed paths in a staging branch, build both variants, verify OTA layout and review before merging.'
+            echo
+            echo 'Affected paths:'
+            echo '~~~'
+            cat "$RUNNER_TEMP/hosyond-conflicts.txt"
+            echo '~~~'
+            echo
+            echo "Conflict report: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo 'The schedule retries when either input changes. Manual dispatch retries immediately.'
+          } > "$body"
+          state="$(git ls-remote --heads origin "$STATE_REF")"
+          parents=()
+          if [ -n "$state" ]; then
+            git fetch --no-tags origin "$STATE_REF"
+            previous="$(git rev-parse FETCH_HEAD)"
+            if git show "$previous:blocked.txt" | grep -Fxq "$BASE_SHA / $UPSTREAM_SHA"; then
+              echo "Review required: [existing report]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/ci/hosyond-upstream-blocked/report.md)" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            parents=(-p "$previous")
+          fi
+          marker="$(printf '%s / %s\n' "$BASE_SHA" "$UPSTREAM_SHA" | git hash-object -w --stdin)"
+          report="$(git hash-object -w "$body")"
+          patch="$(git hash-object -w "$RUNNER_TEMP/hosyond-conflict-hunks.patch")"
+          tree="$(printf '100644 blob %s\tblocked.txt\n100644 blob %s\treport.md\n100644 blob %s\tconflicts.patch\n' "$marker" "$report" "$patch" | git mktree)"
+          commit="$(git commit-tree "$tree" "${parents[@]}" -m "Record CYD40 review-required upstream sync")"
+          git push origin "$commit:$STATE_REF"
+          echo "Review required: [durable report]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/ci/hosyond-upstream-blocked/report.md)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-python@v5
         if: steps.sync.outputs.changed == 'true'
         with:
           python-version: '3.11'
       - name: Install PlatformIO
         if: steps.sync.outputs.changed == 'true'
-        run: python -m pip install platformio
+        run: python -m pip install --retries 5 --timeout 60 platformio
       - name: Compile both CYD40 variants before promotion
         if: steps.sync.outputs.changed == 'true'
         env:
@@ -361,6 +445,9 @@ jobs:
         if: steps.sync.outputs.changed == 'true'
         run: |
           set -euo pipefail
+          # Reject a stale candidate even if origin changes during compilation.
+          git fetch --no-tags origin master
+          test "$(git rev-parse FETCH_HEAD)" = "${{ steps.sync.outputs.base }}"
           git push origin HEAD:refs/heads/master
       - name: Explicitly dispatch Pages publishing or retry an unpublished sync
         if: steps.sync.outputs.deferred != 'true'
