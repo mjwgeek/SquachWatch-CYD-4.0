@@ -23,12 +23,14 @@ jobs:
           restore-keys: |
             cyd40-review-${{ runner.os }}-
             platformio-${{ runner.os }}-
+      - name: Verify offline signing and manifest packaging
+        run: python test/cyd40_release_packaging_test.py
       - name: Install PlatformIO
         run: python -m pip install platformio
       - name: Build application and fork HTTPS updater
         env:
           ENV: ${{ matrix.environment }}
-          SQW_VERSION: '2.0.9999'
+          SQW_VERSION: '2.0.0'
         run: |
           pio run -e "$ENV"
           SQW_UPDATER=1 PLATFORMIO_BUILD_DIR=.pio/updater pio run -e "$ENV"
@@ -98,7 +100,7 @@ jobs:
       - run: python -m pip install platformio
       - name: Compile migration bridge within the old app slot
         env:
-          SQW_VERSION: '2.0.9999'
+          SQW_VERSION: '2.0.0'
           ENV: ${{ matrix.environment }}
         run: |
           pio run -e "$ENV"
