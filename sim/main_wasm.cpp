@@ -14,6 +14,9 @@
 // directory (Arduino.h, TFT_eSPI.h, Preferences.h, SPI.h, Wire.h), which
 // is what makes the port small: there are no threads, no sockets and no
 // filesystem to emulate, and the framebuffer was already a plain array.
+#include "outfit_pack.h"
+#include "ui_signal.h"
+#include "december.h"
 #include <emscripten/emscripten.h>
 #include "alley_bg.h"
 
@@ -59,6 +62,7 @@ EM_JS(void, squachsim_nvs_write, (const char* key, const char* val), {
 #include "blackbox.h"
 #include "clock.h"
 #include "settings.h"
+#include "news_feed.h"
 #if defined(TDECK_PLUS)
 #include "lora_sim.h"
 #endif
@@ -69,6 +73,7 @@ EM_JS(void, squachsim_nvs_write, (const char* key, const char* val), {
 void setup();
 void loop();
 void simResizeFrame(int w, int h);
+void simRefitIntro();
 extern TFT_eSPI tft;
 extern AppState state;
 extern uint8_t  screenRotation;
@@ -80,6 +85,7 @@ void simBootPress();
 #if defined(TDECK_PLUS)
 void simKeyPress(char c);
 #endif
+void simEnterSignal();
 #if defined(TWATCH_S3)
 #include "XPowersLib.h"
 #endif
@@ -160,6 +166,13 @@ EMSCRIPTEN_KEEPALIVE uint8_t* sw_pack_buf(int n) {
 }
 EMSCRIPTEN_KEEPALIVE int sw_pack_load(int n) {
     if (n <= 0 || (size_t)n > g_pack.size()) return 0;
+#if SQW_WEAR
+    if (n > 128 && g_pack[23] == 2) {          // his 3D outfits: read from the pack as he changes, so it stays
+        static std::vector<uint8_t> wear;
+        wear.swap(g_pack); g_pack.clear();
+        return Wear::loadFromMemory(wear.data(), (size_t)n) ? 1 : 0;
+    }
+#endif
     const bool ok = AlleyBg::loadFromMemory(g_pack.data(), (size_t)n);
     g_pack.clear(); g_pack.shrink_to_fit();
     return ok ? 1 : 0;
@@ -196,6 +209,16 @@ EMSCRIPTEN_KEEPALIVE void sw_step_ms(int ms) {
 
 // Converts the sprite's RGB565 to RGBA and returns the buffer address.
 // Sized on every call because a rotation changes the geometry.
+// The boot intro again, for filming: 1 the full cut, 2 the short, 3 the
+// short as the show would play it (no STARTING bar). Draft, for the Max
+// Headroom interruption lab.
+extern volatile uint8_t g_consoleIntro;
+extern "C++" { namespace UpdScreen { void setShowCut(bool on); } }
+EMSCRIPTEN_KEEPALIVE void sw_intro(int f) { UpdScreen::setShowCut(f == 3); g_consoleIntro = (uint8_t)(f == 3 ? 2 : f); }
+// The show's Max Headroom interruption, for testing: this cast (0 VOID ... 4
+// the painted Squachy, -1 any), every `every` seconds of show, starting now.
+extern "C++" { extern int g_simHrCast, g_simHrEvery; }
+EMSCRIPTEN_KEEPALIVE void sw_hr(int cast, int every) { g_simHrCast = cast; g_simHrEvery = every; simEnterSignal(); }
 EMSCRIPTEN_KEEPALIVE uint8_t* sw_frame() {
     const int w = tft.width(), h = tft.height();
     const size_t need = (size_t)w * h * 4;
@@ -260,6 +283,15 @@ EMSCRIPTEN_KEEPALIVE int sw_log_catch(int profile, int rssi, int tail, double ep
 EMSCRIPTEN_KEEPALIVE void sw_set_time(double epoch, int zone) {
     Clock::setEpoch((uint32_t)epoch);
     if (zone >= 0) Settings::setTimeZone((uint8_t)zone);
+}
+
+// NEWS FEED: a board fetches NEWSROOM's headlines at boot; here the page does,
+// from the same worker, once the switch is on (sw_news_wanted). The text is
+// the worker's /feed reply as it came.
+EMSCRIPTEN_KEEPALIVE int sw_news_wanted() { return Settings::newsFeed() ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE int sw_news(const char* text) {
+    if (!text || !NewsFeed::parse(text, strlen(text), Clock::trusted() ? Clock::nowEpoch() : 0)) return 0;
+    return NewsFeed::count();
 }
 
 // [[index, "TYPE", "label"], ...] -- the page's picker, from the same table.
@@ -335,6 +367,7 @@ EMSCRIPTEN_KEEPALIVE void sw_resize(int w, int h) {
     tft.setRotation(screenRotation);
     simResizeFrame(tft.width(), tft.height());
     FramePush::invalidate();
+    simRefitIntro();   // a boot intro still running starts again at the new size
 }
 
 // A line from the host, said once in his bubble: the phone app's status and
@@ -350,6 +383,14 @@ EMSCRIPTEN_KEEPALIVE void sw_say(const char* text) {
     Squachy::announce(line);
 }
 
+// The Ad Lab: SIGNAL MODE's commercials, edited while they play.
+#if defined(SQW_AD_LAB)
+EMSCRIPTEN_KEEPALIVE void        sw_sig_solo(int kind, int arg) { uiSignalSolo(kind, arg); simEnterSignal(); }
+EMSCRIPTEN_KEEPALIVE const char* sw_sig_lab()                   { return uiSignalLabJson(); }
+EMSCRIPTEN_KEEPALIVE void        sw_sig_set(int ad, const char* field, const char* value) { uiSignalLabSet(ad, field, value); }
+EMSCRIPTEN_KEEPALIVE void        sw_sig_gap(int seconds)        { uiSignalLabGap(seconds); }
+#endif
+EMSCRIPTEN_KEEPALIVE void        sw_xmas(int mode)              { December::setForce((uint8_t)mode); }   // 1 on, 2 off, 0 by the date
 EMSCRIPTEN_KEEPALIVE int sw_state()    { return (int)state; }
 EMSCRIPTEN_KEEPALIVE int sw_rotation() { return (int)screenRotation; }
 

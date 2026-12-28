@@ -1,5 +1,10 @@
 // SquachWatch-CYD — wall-clock time. See clock.h.
+#include "serial_hello.h"
+#include "serial_drain.h"
+#include "sdr_radio.h"
 #include "clock.h"
+#include "sd_save.h"
+#include "scan_num.h"
 #ifndef SQW_ENV
 #define SQW_ENV "unknown"   // the emulator; extra_script.py sets it for a board
 #endif
@@ -30,19 +35,22 @@ void consoleFrameShot();     // main.cpp: SENSE SHOT
 #include "encounters.h"    // ENCOUNTER <n>, for the bench
 #include "crowd_bench.h"
 #include "blackbox.h"    // BLACKBOX dumps it
+#include "pet.h"         // YETI DISCO / YETI FLOSS
 #include "ota_core.h"    // VERTEST, on bench builds
 #include "frame_push.h"  // PUSH, the frame-push switch
 #include "fast_sprite.h" // FAST, the sprite fast-path switch
 #include "ui_clear.h"    // PACE, the mascot step clock
 #include "draw_band.h"   // BAND, the 3.5in row gate
 #include "squachy.h"     // TEMPO, his durations
-#include "pet.h"         // Pet console commands
 #if defined(BENCH_TOOLS) && SQUACH_MESH
 #include "meshtalk.h"    // SQUAD JOIN / SAY / TEXT / EMOTE, for testing the phone app
 #endif
 #include "lora_sniffer.h" // LORA ..., the radio (a no-op on a board without one)
 #include "tag_ring.h"     // RING NAME <text>, for the bench
 #include "art_packs.h"    // PACK LS / PACK PUT, from the flasher page
+// THEATER PLAY / PICK: the show's (ui_signal.cpp), where a build has it
+__attribute__((weak)) void uiSignalConsoleFilm(const char*);
+__attribute__((weak)) void uiSignalConsolePick(int);
 
 // RUNTIME: main.cpp lists how long the last few boots ran.
 volatile bool g_consoleRuntime = false;
@@ -50,8 +58,10 @@ volatile bool g_consoleRuntime = false;
 extern volatile bool g_consoleCharge;   // main.cpp: CHARGE, the CYDs' charge mode
 #endif
 
-// PRIM, on every build: main.cpp runs the primitive benchmark on its next pass.
+#if defined(PRIM_BENCH)
+// PRIM, developer builds only: main.cpp runs the primitive benchmark on its next pass.
 extern volatile bool g_benchPrimNow;
+#endif
 #if defined(ARDUINO_ARCH_ESP32)
 // MEM reads the board itself: FreeRTOS for the stacks, NVS for the store.
 #include <freertos/FreeRTOS.h>
@@ -83,6 +93,10 @@ extern volatile bool g_benchUpdateStop;
 extern volatile bool g_consoleInvert;
 extern volatile bool g_consoleAdc;
 extern volatile bool g_consoleXyzzy;
+#if defined(BOOT_SIGNAL)
+extern volatile uint8_t g_consoleIntro;
+#endif
+extern volatile bool g_consoleSignal;   // SIGNAL: the show, on every board
 extern volatile bool g_consoleLegend;
 extern volatile uint8_t g_consoleHeadsUp;
 extern volatile bool g_consoleClippy;
@@ -94,6 +108,7 @@ extern volatile bool g_consoleAlley;
 extern volatile bool g_consolePet;
 extern volatile bool g_consoleJail;
 extern volatile bool g_consoleFree;
+extern volatile uint8_t g_consoleHello;
 #if SQW_TRACKBALL
 // TBALL: the T-Deck trackball's edges on the console, on or off; TBALL n:
 // how many edges make one step (main.cpp, smallKeysRead).
@@ -119,6 +134,7 @@ extern volatile int8_t g_consoleExt;
 #endif
 extern volatile bool g_consoleOutfitSet;
 extern volatile bool g_consoleAura;
+extern volatile bool g_consoleStar;
 extern volatile int8_t g_consoleOutfit;
 extern volatile bool g_consolePins;
 extern volatile bool g_consoleI2c;
@@ -345,13 +361,12 @@ uint8_t  weekday() { struct tm t; return localNow(t) ? (uint8_t)t.tm_wday : 0; }
 bool     weekend() { const uint8_t d = weekday(); return trusted() && (d == 0 || d == 6); }
 bool     night()   { const uint8_t h = hour(); return trusted() && (h >= 23 || h < 5); }
 
-uint32_t localDay() {
-    struct tm t;
-    if (!localNow(t)) return 0;
+uint32_t localDayOf(uint32_t epoch) {
     // Days since the epoch in LOCAL time: the UTC day number shifted by the
     // zone, so midnight here is where the count ticks.
-    const time_t e = (time_t)nowEpoch();
-    struct tm u; gmtime_r(&e, &u);
+    const time_t e = (time_t)epoch;
+    struct tm t, u;
+    localtime_r(&e, &t); gmtime_r(&e, &u);
     int32_t day = (int32_t)(e / 86400);
     if (t.tm_yday != u.tm_yday || t.tm_year != u.tm_year) {
         // Local is on the other side of a UTC midnight, one way or the other.
@@ -359,6 +374,10 @@ uint32_t localDay() {
         day += ahead ? 1 : -1;
     }
     return (uint32_t)day;
+}
+uint32_t localDay() {
+    struct tm t;
+    return localNow(t) ? localDayOf(nowEpoch()) : 0;
 }
 
 static const char* const DAY_NAMES[]   = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
@@ -369,6 +388,12 @@ void formatDate(char* out, size_t n) {
     struct tm t;
     if (!localNow(t)) { snprintf(out, n, "NO DATE YET"); return; }
     snprintf(out, n, "%s %s %d", DAY_NAMES[t.tm_wday], MONTH_NAMES[t.tm_mon], t.tm_mday);
+}
+
+void shortDate(char* out, size_t n) {
+    struct tm t;
+    if (!localNow(t)) { out[0] = 0; return; }
+    snprintf(out, n, "%s %d", MONTH_NAMES[t.tm_mon], t.tm_mday);
 }
 
 void formatTime(char* out, size_t n, bool twelveHour, bool* pm) {
@@ -597,6 +622,9 @@ void pollSerial() {
             Serial.printf("[who] board=%s version=%s\n", SQW_ENV, FIRMWARE_VERSION);
             continue;
         }
+        if (strcasecmp(line, "HELP") == 0)  { SerialHello::help(serialSay); continue; }
+        if (strcasecmp(line, "HELLO") == 0) { g_consoleHello = 1; continue; }
+        if (strcasecmp(line, "CRASH") == 0) { g_consoleHello = 2; continue; }
         // Locked means locked here too -- otherwise the lock screen is a door
         // with a USB cable propped against it.
         if (Security::locked()) {
@@ -646,7 +674,7 @@ void pollSerial() {
         }
         if (strncasecmp(line, "INTERVAL ", 9) == 0) {
             unsigned ms = 0, win = 0;
-            if (sscanf(line + 9, "%u %u", &ms, &win) == 2) {
+            unsigned mw[2]; if (ScanNum::uints(line + 9, mw, 2)) { ms = mw[0]; win = mw[1];
                 setScanInterval((uint16_t)ms, (uint8_t)win);
                 Serial.printf("[scan] interval %u ms, window %u ms from the next restart\n", ms, win);
             }
@@ -661,7 +689,7 @@ void pollSerial() {
             // look, set from the bench, so its frame time can be measured for
             // each without a finger on the glass.
             int f = -1, z = -1, b = -1;
-            if (sscanf(line + 6, "%d %d %d", &f, &z, &b) == 3 && f >= 0 && f < 2 && z >= 0 && z < 4 && b >= 0 && b < 7) {
+            int fzb[3]; if (ScanNum::ints(line + 6, fzb, 3) && ((f = fzb[0]), (z = fzb[1]), (b = fzb[2]), true) && f >= 0 && f < 2 && z >= 0 && z < 4 && b >= 0 && b < 7) {
                 for (int g = 0; g < 2 && Settings::clockFont() != f; g++)     Settings::cycleClockFont();
                 for (int g = 0; g < 4 && Settings::clockSize() != z; g++)     Settings::cycleClockSize();
                 for (int g = 0; g < 7 && Settings::clockBackdrop() != b; g++) Settings::cycleClockBackdrop();
@@ -691,20 +719,46 @@ void pollSerial() {
         if (strcasecmp(line, "WIFI ADD") == 0)    { g_senseConsole = 8; continue; }   // the add-a-network screen (its scan), for the bench
         if (strncasecmp(line, "SENSE ", 6) == 0) { ::senseCydCommand(line + 6); continue; }
 #endif
+#if SQW_SPECTRUM
+        if (strcasecmp(line, "SPECTRUM") == 0) { ::consoleSpectrum(); continue; }   // restarts into it; B there comes back
+#endif
         // Art packs onto the card, from the flasher page (include/art_packs.h).
         // PUT takes over the port until the file is in, so it runs here and
         // not on a flag for later: the file's bytes are next in line.
         if (strcasecmp(line, "PACK LS") == 0) { ArtPacks::list(); continue; }
+        if (strcasecmp(line, "THEATER LS") == 0) { ArtPacks::listTheater(); continue; }
+        if (strcasecmp(line, "THEATER END") == 0) { ArtPacks::endTheater(); continue; }
+        if (strncasecmp(line, "THEATER RM ", 11) == 0) { ArtPacks::rmTheater(line + 11); continue; }   // a film off the card
+        if (strncasecmp(line, "THEATER PLAY ", 13) == 0) { if (uiSignalConsoleFilm) uiSignalConsoleFilm(line + 13); continue; }   // a film by name, as NOW SHOWING
+        if (strncasecmp(line, "THEATER PICK ", 13) == 0) { if (uiSignalConsolePick) uiSignalConsolePick(atoi(line + 13)); continue; }   // a game's choice (0..3; 9 PLAY AGAIN)
+        if (strncasecmp(line, "THEATER PUT ", 12) == 0) {   // a film onto the card (include/art_packs.h)
+            char name[48] = {0};
+            unsigned long size = 0, crc = 0;
+            const char* p = ScanNum::token(line + 12, name, sizeof name);
+            if (p) p = ScanNum::u(p, size);
+            if (p) p = ScanNum::u(p, crc, 16);
+            if (p) ArtPacks::putTheater(name, (uint32_t)size, (uint32_t)crc, strcasestr(p, "FAST") != nullptr);
+            else Serial.println("[theater] put failed: THEATER PUT <name> <size> <crc hex>");
+            continue;
+        }
         if (strncasecmp(line, "PACK PUT ", 9) == 0) {
             char name[12] = {0};
             unsigned long size = 0, crc = 0;
-            if (sscanf(line + 9, "%11s %lu %lx", name, &size, &crc) == 3) ArtPacks::put(name, (uint32_t)size, (uint32_t)crc);
+            const char* p = ScanNum::token(line + 9, name, sizeof name);
+            if (p) p = ScanNum::u(p, size);
+            if (p) p = ScanNum::u(p, crc, 16);
+            if (p) ArtPacks::put(name, (uint32_t)size, (uint32_t)crc);
             else Serial.println("[pack] put failed: PACK PUT <NAME> <size> <crc hex>");
             continue;
         }
         if (strcasecmp(line, "INVERT") == 0) { g_consoleInvert = true; continue; }
         if (strcasecmp(line, "ADC") == 0)    { g_consoleAdc = true; continue; }
         if (strcasecmp(line, "XYZZY") == 0)  { g_consoleXyzzy = true; continue; }
+#if defined(BOOT_SIGNAL)
+        if (strcasecmp(line, "INTRO") == 0)       { g_consoleIntro = 1; continue; }   // replay the boot intro, full
+        if (strcasecmp(line, "INTRO SHORT") == 0) { g_consoleIntro = 2; continue; }   // ... or the 3 s cut
+#endif
+        if (strcasecmp(line, "SIGNAL") == 0 || strcasecmp(line, "NEWSROOM") == 0) { g_consoleSignal = true; continue; }   // the NEWSROOM, as MODE would
 #if SQW_DEVTOOLS
         if (strcasecmp(line, "SHOT") == 0)      { g_devShot = true; continue; }
         if (strcasecmp(line, "SHOT EXT") == 0)  { g_devShotExt = true; continue; }
@@ -769,6 +823,9 @@ void pollSerial() {
         if (strcasecmp(line, "EXT ROT") == 0) { g_consoleExt = 2; continue; }
 #endif
         if (strcasecmp(line, "CLIPPY") == 0) { g_consoleClippy = true; continue; }
+        // The yeti pet's dances, on demand: now if he is there, else he comes on.
+        if (strcasecmp(line, "YETI DISCO") == 0) { Pet::yetiDance(0); Serial.println("[yeti] disco"); continue; }
+        if (strcasecmp(line, "YETI FLOSS") == 0) { Pet::yetiDance(1); Serial.println("[yeti] floss"); continue; }
         if (strcasecmp(line, "TOASTER") == 0) { g_consoleToaster = true; continue; }
         // MOTHMAN LOCK: find him again, from the red eyes in the treeline.
         if (strcasecmp(line, "MOTHMAN LOCK") == 0) {
@@ -789,7 +846,7 @@ void pollSerial() {
                              strcasecmp(w, "WAVE") == 0 ? 5 : strcasecmp(w, "SHRUG") == 0 ? 6 : strcasecmp(w, "HIPS") == 0 ? 7 :
                              strcasecmp(w, "SCRATCH") == 0 ? 8 : strcasecmp(w, "POINT") == 0 ? 9 : -1;
             if (k >= 0) { Pet::meatyAct(k); Serial.printf("[meaty] %s (if he is the pet on screen)\n", w); }
-            else Serial.println("[meaty] MEATY IGLOO | DOG | SHAKE | SPLIT | DANCE | WAVE | SHRUG | HIPS | SCRATCH | POINT");
+            else Serial.println("[meaty] MEATY IGLOO, DOG, SHAKE, SPLIT, DANCE...");
             continue;
         }
         if (strcasecmp(line, "BALL") == 0)    { g_consoleBall = true; continue; }
@@ -806,6 +863,9 @@ void pollSerial() {
         if (strcasecmp(line, "FREE") == 0)    { g_consoleFree = true; continue; }
         if (strncasecmp(line, "HEADSUP ", 8) == 0) { g_consoleHeadsUp = (uint8_t)atoi(line + 8); continue; }
         if (strcasecmp(line, "AURA") == 0)   { g_consoleAura = true; continue; }
+#if SQW_STAR
+        if (strcasecmp(line, "SQUACHY 3D") == 0) { g_consoleStar = true; continue; }   // drawn or 3D, like the row in Settings
+#endif
         if (strncasecmp(line, "OUTFIT ", 7) == 0) { g_consoleOutfit = (int8_t)atoi(line + 7); g_consoleOutfitSet = true; continue; }
         if (strcasecmp(line, "PINS") == 0)   { g_consolePins = true; continue; }
         if (strcasecmp(line, "I2C") == 0)    { g_consoleI2c = true; continue; }
@@ -817,6 +877,10 @@ void pollSerial() {
         // order: new device, watch hit, low battery, message, visitor, throw,
         // land, C1iPPY, toast pop, plug in, unplug); SOUND AMP HIGH / LOW
         // flips the amplifier enable's polarity for the bench.
+        if (strncasecmp(line, "LIGHT ", 6) == 0) {   // the status light: LIGHT BLACKLIGHT, LIGHT RED ...
+            Serial.println(Settings::lightShow(line + 6) ? "[light] on, solid, full brightness" : "[light] no such color");
+            continue;
+        }
         if (strcasecmp(line, "SOUND AMP HIGH") == 0) { g_consoleSound = 20; continue; }
         if (strcasecmp(line, "SOUND AMP LOW") == 0)  { g_consoleSound = 21; continue; }
         if (strncasecmp(line, "SOUND ", 6) == 0) { g_consoleSound = (int8_t)atoi(line + 6); continue; }
@@ -872,7 +936,7 @@ void pollSerial() {
             else if (strncasecmp(line + 10, "PLAY", 4) == 0) uiClearDiePlayNow();   // the waiting die goes over to be booted
             else if (k >= 0 && k < (int)Encounters::Kind::COUNT) {
                 Encounters::force((Encounters::Kind)k, strcasestr(line, "SHINY") != nullptr);
-            } else Serial.println("[encounter] ENCOUNTER 0-9: DRIFTER GOBLIN ICONS ZOOMIES KAIJU LOST TWIN ABDUCT ELDER MIMIC");
+            } else Serial.println("[encounter] ENCOUNTER 0-9");
             continue;
         }
         // WIGLEKEY <WiGLE's "Encoded for use" value>, from the flasher page:
@@ -894,7 +958,7 @@ void pollSerial() {
             else if (WigleUp::setKey(v)) Serial.printf("[wigle] key saved for %s\n", WigleUp::keyName());
             else Serial.println("[wigle] key refused: not WiGLE's Encoded for use value");
 #else
-            Serial.println("[wigle] no upload on this board: use the flasher page's UPLOAD TO WIGLE");
+            Serial.println("[wigle] not here: use the flasher page");
 #endif
             continue;
         }
@@ -983,11 +1047,13 @@ void pollSerial() {
                               "the epoch, e.g. TIME %lu\n",
                               (unsigned long)e, (unsigned long)kPlausible + 1u);
             }
+#if defined(PRIM_BENCH)
         } else if (strncasecmp(line, "PRIM", 4) == 0) {
             // Times every drawing primitive on the real frame buffer; see
             // runPrimBench() in main.cpp. Runs on the next pass of loop().
             g_benchPrimNow = true;
             Serial.println("[prim] on the next frame");
+#endif
         } else if (strncasecmp(line, "XMAS", 4) == 0) {
             // XMAS 0: the December look by the date (Dec 1-26); 1: always
             // on; 2: always off. Until the next boot. See december.h.
@@ -1047,7 +1113,7 @@ void pollSerial() {
             const char* arg = line + 4;
             while (*arg == ' ') arg++;
             if (!FramePush::available()) {
-                Serial.println("[push] not built for this board -- the ordinary push is the only one");
+                Serial.println("[push] not on this board");
             } else if (strncasecmp(arg, "ON", 2) == 0) {
                 FramePush::setEnabled(true);
                 Serial.println("[push] overlapped push on");
@@ -1063,14 +1129,21 @@ void pollSerial() {
         } else if (strncasecmp(line, "LOG", 3) == 0) {
             logDump();
 #if defined(ARDUINO_ARCH_ESP32)
+#if SQW_SD_SAVE
+        } else if (strncasecmp(line, "SAVE", 4) == 0) {
+            SdSave::console(line[4] == ' ' ? line + 5 : "");
+#endif
         } else if (strncasecmp(line, "MEM", 3) == 0) {
             // Where the RAM actually is: the heap, the spare room at the
             // bottom of every task's stack, and how full the settings store
             // is. The stacks are fixed sizes picked years ago and never
             // measured; a store that fills up stops saving settings quietly.
             Serial.printf("[mem] heap %lu free, %lu largest\n",
-                          (unsigned long)ESP.getFreeHeap(),
+                          (unsigned long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
                           (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+            // MEM DUMP: every block of the heap, taken and free, with its size.
+            // Where the room went, and in how many pieces what is left sits.
+            if (strncasecmp(line + 3, " DUMP", 5) == 0) heap_caps_dump(MALLOC_CAP_8BIT);
             // uxTaskGetSystemState needs a trace facility this build does
             // not carry, so the tasks are asked for by name -- the ones with
             // a stack size somebody picked, which is the question here.

@@ -1,6 +1,7 @@
 #if defined(TAB5) && !defined(CROWPANEL_P4)
 #include "tab5_panel.h"
 #include "tab5_board.h"
+#include "tab5_battery.h"
 #include <Arduino.h>
 #include <M5GFX.h>
 #include <lgfx/v1/platforms/esp32p4/Panel_DSI.hpp>
@@ -62,6 +63,9 @@ bool begin() {
     // then. A P4 reset alone does not reset the C6: after a brownout
     // (2026-10-19, on a hub port) it kept sniffing through every reboot and
     // each boot browned out sooner, during this very init.
+    // The speaker's amp too: that init leaves it on, hissing. sound.cpp turns
+    // it on for as long as a sound lasts.
+    lgfx::i2c::bitOff(1, TAB5_PI4IOE1, 0x05, 1u << 1, 100000);
     if (!lgfx::i2c::bitOff(1, 0x44, 0x05, 1u << 0, 100000).has_value())
         Serial.println("[tab5] the radio's power bit would not clear");
     Serial.printf("[tab5] panel up: %dx%d rot %d, framebuffer %p (%u B/line), touch %s\n",
@@ -93,6 +97,28 @@ bool flipped() { return s_flip; }
 const char* panelName() { return s_panel; }
 const char* touchName() { return s_touch; }
 const char* chipRev()   { return s_rev; }
+
+bool readPower(uint16_t& mv, int16_t& ma) {
+    // An INA226 at 0x41, on the expanders' bus. Sixteen readings averaged,
+    // 1.1 ms each, over and over on its own.
+    static const uint8_t AT = 0x41;
+    static bool set = false;
+    if (!s_up) return false;
+    if (!set) {
+        uint8_t id[2] = { 0, 0 };
+        if (!lgfx::i2c::readRegister(1, AT, 0xFF, id, 2, 400000).has_value() || id[0] != 0x22 || id[1] != 0x60) return false;
+        const uint8_t cfg[3] = { 0x00, 0x45, 0x27 };
+        if (!lgfx::i2c::transactionWrite(1, AT, cfg, 3, 400000).has_value()) return false;
+        set = true;
+        delay(40);                                  // the first average
+    }
+    uint8_t v[2], c[2];
+    if (!lgfx::i2c::readRegister(1, AT, 0x02, v, 2, 400000).has_value() ||
+        !lgfx::i2c::readRegister(1, AT, 0x01, c, 2, 400000).has_value()) return false;
+    mv = Tab5Battery::mvFromRaw((uint16_t)(v[0] << 8 | v[1]));
+    ma = Tab5Battery::maFromRaw((int16_t)(c[0] << 8 | c[1]));
+    return true;
+}
 
 }  // namespace Tab5Panel
 

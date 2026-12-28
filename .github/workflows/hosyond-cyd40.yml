@@ -1,16 +1,88 @@
-name: Hosyond CYD 4.0 Firmware
-
+name: Hosyond CYD 4.0 updater-layout review firmware
 on:
-  push:
-    branches: [master, "feature/hosyond-cyd40", "sync-upstream-v1.39.0"]
   pull_request:
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
-  build-cyd40:
+  build-cyd40-review:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [cyd40-next, cyd40-fast-next]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: cyd40-review-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            cyd40-review-${{ runner.os }}-
+            platformio-${{ runner.os }}-
+      - name: Verify offline signing and manifest packaging
+        run: python test/cyd40_release_packaging_test.py
+      - name: Install PlatformIO
+        run: python -m pip install platformio
+      - name: Build application and fork HTTPS updater
+        env:
+          ENV: ${{ matrix.environment }}
+          SQW_VERSION: '2.0.0'
+        run: |
+          pio run -e "$ENV"
+          SQW_UPDATER=1 PLATFORMIO_BUILD_DIR=.pio/updater pio run -e "$ENV"
+      - name: Verify exact 4 MiB layout, image sizes and fork key
+        env:
+          ENV: ${{ matrix.environment }}
+        run: |
+          python - <<'PYCODE'
+          import os, struct
+          from pathlib import Path
+          root = Path('.pio/build') / os.environ['ENV']
+          upd = Path('.pio/updater') / os.environ['ENV']
+          expected = {'nvs':(0x9000,0x5000),'otadata':(0xe000,0x2000),
+                      'updater':(0x10000,0x100000),'app0':(0x110000,0x2c0000),
+                      'coredump':(0x3f0000,0x10000)}
+          def parts(path):
+              data = path.read_bytes()
+              result = {}
+              for off in range(0,len(data)-31,32):
+                  magic,typ,sub,start,size,label,flags = struct.unpack_from('<HBBII16sI',data,off)
+                  if magic != 0x50aa: break
+                  result[label.split(b'\0',1)[0].decode()] = (start,size)
+              return result
+          for directory in (root,upd):
+              assert parts(directory/'partitions.bin') == expected
+          for path,cap in ((root/'firmware.bin',0x2c0000),(upd/'firmware.bin',0x100000)):
+              size=path.stat().st_size
+              assert 0 < size <= cap, (path,size,cap)
+              print(f'{path}: {size} bytes; headroom {cap-size}')
+          assert '#define OTA_PUBKEY_IS_TEST 0' in Path('include/ota_pubkey.h').read_text()
+          assert 'https://mjwgeek.github.io/SquachWatch-CYD-4.0/' in Path('src/updater_main.cpp').read_text()
+          assert 'setInsecure' not in Path('include/cyd40_ota_tls.h').read_text()
+          PYCODE
+      - name: Upload review artifacts only
+        env:
+          ENV: ${{ matrix.environment }}
+        run: |
+          mkdir -p artifacts
+          cp ".pio/build/$ENV/firmware.bin" artifacts/firmware.bin
+          cp ".pio/updater/$ENV/firmware.bin" artifacts/updater.bin
+          cp ".pio/build/$ENV/partitions.bin" artifacts/partitions.bin
+          cp ".pio/build/$ENV/bootloader.bin" artifacts/bootloader.bin
+          cp "$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin" artifacts/boot_app0.bin
+          printf 'REVIEW ONLY. Unsigned artifacts. Updater offset 0x10000, app 0x110000; requires partition migration and full USB recovery plan. No hardware validation yet. Do not flash solely because CI passed.\n' > artifacts/FLASH_INFO.txt
+          (cd artifacts && sha256sum *.bin > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cyd40-usb-review-${{ matrix.environment }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 30
+  build-stepping-stone:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -23,33 +95,20 @@ jobs:
           python-version: '3.11'
       - uses: actions/cache@v4
         with:
-          path: |
-            ~/.platformio
-            ~/.cache/pip
-          key: platformio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
-          restore-keys: platformio-${{ runner.os }}-
-      - name: Install PlatformIO
-        run: python -m pip install --upgrade platformio
-      - name: Validate board port
+          path: ~/.platformio
+          key: cyd40-review-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+      - run: python -m pip install platformio
+      - name: Compile migration bridge within the old app slot
+        env:
+          SQW_VERSION: '2.0.0'
+          ENV: ${{ matrix.environment }}
         run: |
-          test -f include/cyd40_user_setup.h
-          test -f src/board_audio.cpp
-          grep -Fq '[env:cyd40]' platformio.ini
-          grep -Fq '[env:cyd40-fast]' platformio.ini
-          grep -Fq 'void alertBeep()' src/board_audio.cpp
-          grep -Fq 'Settings::soundVolume()' src/board_audio.cpp
-      - name: Compile firmware
-        run: pio run -e ${{ matrix.environment }}
-      - name: Collect flash components
-        run: |
-          mkdir -p artifacts
-          cp ".pio/build/${{ matrix.environment }}/firmware.bin" artifacts/firmware.bin
-          cp ".pio/build/${{ matrix.environment }}/partitions.bin" artifacts/partitions.bin
-          cp ".pio/build/${{ matrix.environment }}/bootloader.bin" artifacts/bootloader.bin
-          printf 'Board: Hosyond E32R40T CYD 4.0\nEnvironment: %s\nApplication offset: 0x10000\nPartition-table offset: 0x8000\nBootloader offset: 0x1000\n' "${{ matrix.environment }}" > artifacts/FLASH_INFO.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: squachwatch-hosyond-${{ matrix.environment }}
-          path: artifacts/
-          if-no-files-found: error
-          retention-days: 30
+          pio run -e "$ENV"
+          python - <<'PYCODE'
+          import os
+          from pathlib import Path
+          path = Path('.pio/build') / os.environ['ENV'] / 'firmware.bin'
+          size = path.stat().st_size
+          print(f'{path}: {size} bytes; old-slot headroom {0x1e0000-size}')
+          assert 0 < size <= 0x1e0000
+          PYCODE

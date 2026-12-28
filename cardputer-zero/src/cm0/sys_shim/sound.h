@@ -38,12 +38,20 @@ namespace Sound {
         WD_FIX,           // WARDRIVE SOUND: two rising beeps, the GPS has a fix
         WD_LOST,          // WARDRIVE SOUND: a falling slide, the fix is gone
         WD_TICK,          // WARDRIVE SOUND: a soft tick, new rows written
+        SHOW_STING,       // ALL: SIGNAL MODE's news sting, as the logo lands
+        SHOW_JINGLE,      // ALL: a commercial's jingle
+        SHOW_SIREN,       // ALL: two-tone sirens under BREAKING NEWS
+        SHOW_OUTRO,       // ALL: the band plays the show out
         COUNT
     };
 
     void begin();
     void play(Id id, bool sample = false);
+    void newDevice(uint8_t type, bool mustHear);
+    void sampleEvent(uint8_t ev);
     void hush(bool on);
+    void ticking(uint16_t everyMs, uint16_t hz);   // HUNT's tick
+    uint8_t tickCount();
     void quiet();
     bool present();
     void ampLow(bool activeLow);

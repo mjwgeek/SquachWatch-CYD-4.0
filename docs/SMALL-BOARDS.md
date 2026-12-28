@@ -16,9 +16,10 @@ under the cursor and loop, so you never page.
 - **Shake** tosses Squachy. **Knock** (a tap or double tap on the case) pokes him.
 - **Wiggle** wakes the screen. POWER SAVER is on by default and the screen goes dark after a minute.
 - **FOB MODE** takes DESK's place on the home bar: big Squachy and alerts, no chrome, dark after a minute.
+- **NEWSROOM**, Squachy's TV show, is Settings > BEHAVIOR > NEWSROOM. Front click is the TV remote (click steps its keys, hold presses one). Front hold opens the card of the device on screen, calls in when the desk shows CALL, or else skips ahead. Side click leaves.
 - No SECURITY menu and no typing. A PIN set by an older build never locks it.
 - Updates go over Bluetooth only (Settings > SYSTEM > UPDATE FIRMWARE, then [squachwatch.com/update](https://squachwatch.com/update/)), or by USB. With no way to type a WiFi password, there is no WiFi update and no WIFI NETWORKS row.
-- It has a speaker: Settings > SOUND (OFF, ALERTS or ALL) and VOLUME.
+- It has a speaker: Settings > SOUND has the volume, six sound sets, a pick for each alert and how often it may speak.
 - No GPS, no SD card, no wardriving.
 
 ## M5Stack Cardputer ADV
@@ -38,9 +39,11 @@ Hotkeys (not while typing):
 |-----|-------|------|
 | E | anywhere | EXT screen on or off |
 | B | anywhere | next background |
-| S | home | SCAN picker. In it, B is BLE, W is WIFI, S closes it. On the WiFi scan, B is BLE |
+| S | home | SCAN: Bluetooth, then WiFi, then a list. In SERIOUS MODE it opens a picker instead: B is BLE, W is WIFI, S closes it |
 | L | home | LOG |
 | D | home | DESK |
+| M | home | MODE: NEWSROOM, then TERMINAL MODE, then the desk |
+| ENTER, right arrow, ESC | NEWSROOM | the TV remote, skip ahead, leave |
 | any letter | other screens | presses the button whose label starts with it. Two matches: the key steps between them and ENTER presses |
 
 Every screen's letters, and the quick ways around without the EXT screen:
@@ -48,7 +51,7 @@ Every screen's letters, and the quick ways around without the EXT screen:
 
 - Text screens (WiFi password, PIN, names, messages) type on the keyboard. DEL deletes, ENTER is OK. FN + arrow still moves.
 - Knock, shake and wiggle work as on the StickS3. POWER SAVER is off by default here. Turn it on and a wiggle wakes the dark screen.
-- Sound is short tones through its speaker. Settings > SOUND.
+- It has a speaker: Settings > SOUND, with the same sets and picks as the bigger boards.
 - SD card in its own slot: the log and wardrive files go there. Some old cards never answer; a new card works.
 
 ### EXT screen (the Cardputer XL mod)
@@ -69,7 +72,7 @@ Plug it into the Grove port. It runs at 115200 and the board finds it on its own
 - **WARDRIVE** in Settings logs every WiFi network and Bluetooth device it hears, with position, to a WiGLE file on the SD card. Rows are written only with a real fix.
 - The top bar shows a wardrive tag while it is on: green `WD 1.2K` (rows written), amber `WD 3 SAT` (waiting, satellites heard), red `NO GPS` or `NO CARD`.
 - The WARDRIVE row says the same: FINDING 3 SATS, FIX 9 SATS, NO GPS.
-- **WARDRIVE SOUND** (on by default): two rising beeps when the fix comes, a falling slide when it goes, a soft tick as rows are written.
+- **WARDRIVE SOUND** (on by default, on the SOUND page): a sound when the fix comes and another when it goes. With SOUNDS on ALL, also a soft tick as rows are written.
 - **gps-status.log** on the card gets one line a minute while wardrive is on: satellites, fix, rows, losses and memory. Until the GPS sets the clock, lines show time since boot, then get the real time.
 - The module says ANTENNA OPEN every second. Its antenna is built in; ignore it.
 - The first fix after a power-off can take a few minutes outside. Indoors it may never come.

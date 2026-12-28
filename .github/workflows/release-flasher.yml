@@ -63,6 +63,8 @@ jobs:
   # And the run that comes second finds the Release already there and stops
   # cleanly, before the four-minute build, rather than after it with a red X.
   preflight:
+    # This fork uses pages-hosyond.yml; upstream tags must not replace its OTA site.
+    if: github.repository != 'mjwgeek/SquachWatch-CYD-4.0'
     runs-on: ubuntu-latest
     outputs:
       skip: ${{ steps.chk.outputs.skip }}
