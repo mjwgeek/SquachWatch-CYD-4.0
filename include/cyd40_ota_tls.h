@@ -2,6 +2,7 @@
 #if defined(CYD40)
 #include <WiFiClientSecure.h>
 #include <time.h>
+#include <lwip/apps/sntp.h>
 namespace Cyd40OtaTls {
 static const char ROOTS[] PROGMEM = R"PEM(
 -----BEGIN CERTIFICATE-----
@@ -98,7 +99,13 @@ inline bool connect(WiFiClientSecure& client, const char* host, uint16_t port) {
     // TLS requires a real clock. Fail closed if neither the clock nor NTP
     // is available; never fall back to an unverified or plain connection.
     if (time(nullptr) < 1700000000) {
-        configTime(0, 0, "pool.ntp.org", "time.google.com");
+        // Only synchronize UTC; avoid configTime() pulling in timezone/scanf.
+        if (!sntp_enabled()) {
+            sntp_setoperatingmode(SNTP_OPMODE_POLL);
+            sntp_setservername(0, "pool.ntp.org");
+            sntp_setservername(1, "time.google.com");
+            sntp_init();
+        }
         const uint32_t start = millis();
         while (time(nullptr) < 1700000000 && millis() - start < 10000) delay(100);
     }
