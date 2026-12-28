@@ -1,9 +1,6 @@
 name: Publish Hosyond Chrome Flasher
 
 on:
-  push:
-    branches: [master]
-    paths: ['.github/workflows/pages-hosyond.yml']
   workflow_dispatch:
     inputs:
       version:
@@ -32,13 +29,10 @@ concurrency:
 
 jobs:
   build-and-publish:
-    if: >-
-      github.ref == 'refs/heads/master' &&
-      ((github.event_name == 'workflow_dispatch' && (inputs.migration_validated || inputs.accept_unvalidated_migration)) ||
-      (github.event_name == 'push' && github.event.head_commit.message == 'Publish approved unvalidated CYD40 OTA 2.0.26 (one-time trigger)'))
+    if: github.ref == 'refs/heads/master' && (inputs.migration_validated || inputs.accept_unvalidated_migration)
     runs-on: ubuntu-latest
     env:
-      SQW_VERSION: ${{ github.event_name == 'push' && '2.0.26' || inputs.version }}
+      SQW_VERSION: ${{ inputs.version }}
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
