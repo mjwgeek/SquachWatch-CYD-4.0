@@ -38,6 +38,16 @@
 #include "updater_screen.h"
 #include "art_shelf.h"
 
+#if defined(CYD40)
+// Secure HTTPS needs the space previously used by updater-only animations.
+// The normal app still carries the heads and borrows the shelf from here.
+namespace UpdScreen {
+void set(Moment, const char*) {}
+void progress(uint32_t, uint32_t) {}
+void retryAt(uint32_t) {}
+}
+#endif
+
 #ifndef OTA_WIFI_BASE
 #if defined(CYD40)
 #define OTA_WIFI_BASE "https://mjwgeek.github.io/SquachWatch-CYD-4.0/"
@@ -463,8 +473,10 @@ void setup() {
     if (done) Serial.println("[upd] the new version didn't start; downloading it again");
     OtaCore::setRunningVersion(r.from);
     UpdScreen::set(Moment::JOIN);
+#if !defined(CYD40)
     UpdScreen::begin(tft, r.from, r.to);
     s_fancy = true;
+#endif
 
     for (uint8_t round = 0;; round++) {
         {

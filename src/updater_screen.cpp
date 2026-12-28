@@ -7,7 +7,7 @@
 // a ghost), the subtitles, the strip along the bottom, the tape damage and the
 // tape machine's stamps. Every random choice comes from rnd() of the time, so
 // a "shot" holds still for its 900 ms the way it does in the lab.
-#if defined(SQW_UPDATER) || defined(BOOT_SIGNAL)
+#if (defined(SQW_UPDATER) || defined(BOOT_SIGNAL)) && !(defined(CYD40) && defined(SQW_UPDATER))
 
 #include "updater_screen.h"
 #if defined(BOOT_SIGNAL)
@@ -31,7 +31,7 @@ using UpdArt::Pic;
 Pic PICS[UpdArt::PIC_COUNT];   // the close-ups, pointed at their block by bindHeads()
 bool s_headsBound = false;
 
-#if defined(SQW_SHARE_HEADS) && !defined(SQW_UPDATER)
+#if defined(SQW_SHARE_HEADS) && !defined(SQW_UPDATER) && !defined(CYD40)
 // SquachWatch on the updater layout carries no close-ups of its own: the
 // updater has the same block in its flash (about 80 KB), and it is read in
 // place there (Shelf::findInUpdater). Not found, or a different updater: no
@@ -41,7 +41,7 @@ const uint8_t* findShared() { return Shelf::findInUpdater("SQWHEADS", UpdArt::HE
 
 bool bindHeads() {
     if (s_headsBound) return true;
-#if defined(SQW_SHARE_HEADS) && !defined(SQW_UPDATER)
+#if defined(SQW_SHARE_HEADS) && !defined(SQW_UPDATER) && !defined(CYD40)
     const uint8_t* b = findShared();
     if (!b) return false;
 #else

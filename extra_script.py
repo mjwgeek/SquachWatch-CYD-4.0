@@ -68,8 +68,12 @@ if os.environ.get("SQW_UPDATER", "").strip() != "1" and not _old_classic() \
 # takes this build over WiFi just to make the move (SQW_MOVE_TO above). New
 # features are built for the updater layout and left out of this one with
 # #if !defined(SQW_STEPPING_STONE), so it never runs out of room.
+_cyd40_bridge = env["PIOENV"] in ("cyd40", "cyd40-fast") and _old_classic() and os.environ.get("SQW_UPDATER", "").strip() != "1"
 if os.environ.get("SQW_UPDATER", "").strip() != "1" and _old_classic():
     env.Append(BUILD_FLAGS=["-DSQW_STEPPING_STONE=1"])
+if _cyd40_bridge:
+    # Temporary old-slot migration image: no Star art or mesh, and lean libc.
+    env.Append(BUILD_FLAGS=["-DSQW_STAR=0", "-DSQW_SCAN_SMALL=1", "-Wl,--wrap=sscanf", "-Wl,--wrap=siscanf"])
 
 # On the updater layout SquachWatch borrows the updater's copy of the Max
 # Headroom close-ups instead of carrying its own (updater_screen.cpp,
@@ -143,7 +147,7 @@ env.Append(LINKFLAGS=["-Wl,--defsym,%s=abort" % s for s in (
 # Library code that is linked and never run, left out of the updater-layout
 # classic boards, SquachWatch and the updater alike: three of the C library's
 # four printf engines, and the hotspot half of WiFi. See src/slim_link.cpp.
-if env.BoardConfig().get("build.mcu", "") == "esp32" and _updater_layout():
+if env.BoardConfig().get("build.mcu", "") == "esp32" and (_updater_layout() or _cyd40_bridge):
     env.Append(BUILD_FLAGS=["-DSQW_SLIM_LINK=1"])
     env.Append(LINKFLAGS=["-Wl,--defsym,%s=%s" % p for p in [
         ("_vfprintf_r", "sqw_vfprintf_r"), ("vfprintf", "sqw_vfprintf"),

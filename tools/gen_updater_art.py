@@ -97,7 +97,7 @@ def main():
     blob[12:16] = len(blob).to_bytes(4, 'little')
     total = len(blob)
     L.append('const uint32_t HEADS_HASH = 0x%08X, HEADS_SIZE = %d;' % (hsh, len(blob)))
-    L.append('#if defined(SQW_UPDATER) || !defined(SQW_SHARE_HEADS)')
+    L.append('#if defined(SQW_UPDATER) || !defined(SQW_SHARE_HEADS) || defined(CYD40)')
     L.append('alignas(16) const uint8_t HEADS_BLOB[%d] = {%s};' % (len(blob), ','.join(map(str, blob))))
     L.append('#endif')
     L.append('')
