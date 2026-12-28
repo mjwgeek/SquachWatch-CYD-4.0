@@ -12,6 +12,11 @@ on:
         required: true
         type: boolean
         default: false
+      accept_unvalidated_migration:
+        description: 'Explicit maintainer approval: publish despite pending physical migration tests; interrupted migration may require USB recovery'
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,7 +29,7 @@ concurrency:
 
 jobs:
   build-and-publish:
-    if: github.ref == 'refs/heads/master' && inputs.migration_validated
+    if: github.ref == 'refs/heads/master' && (inputs.migration_validated || inputs.accept_unvalidated_migration)
     runs-on: ubuntu-latest
     env:
       SQW_VERSION: ${{ inputs.version }}
@@ -36,6 +41,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Record physical validation status
+        env:
+          VALIDATED: ${{ inputs.migration_validated }}
+        run: |
+          if [ "$VALIDATED" != true ]; then
+            echo '::warning::Maintainer approved production OTA without completed physical migration tests; USB recovery may be required.'
+          fi
       - name: Install PlatformIO
         run: python -m pip install platformio
       - name: Validate version and package tests
