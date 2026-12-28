@@ -72,8 +72,9 @@ _cyd40_bridge = env["PIOENV"] in ("cyd40", "cyd40-fast") and _old_classic() and 
 if os.environ.get("SQW_UPDATER", "").strip() != "1" and _old_classic():
     env.Append(BUILD_FLAGS=["-DSQW_STEPPING_STONE=1"])
 if _cyd40_bridge:
-    # Temporary old-slot migration image: no Star art or mesh, and lean libc.
-    env.Append(BUILD_FLAGS=["-DSQW_STAR=0", "-DSQW_SCAN_SMALL=1", "-Wl,--wrap=sscanf", "-Wl,--wrap=siscanf"])
+    # Dedicated migration-only app: preserve existing NVS and use upstream OtaMove.
+    env.Append(BUILD_FLAGS=["-DSQW_CYD40_BRIDGE=1"])
+    env.Replace(SRC_FILTER=["-<*>", "+<cyd40_bridge.cpp>", "+<ota_core.cpp>", "+<ota_move.cpp>", "+<slim_link.cpp>"])
 
 # On the updater layout SquachWatch borrows the updater's copy of the Max
 # Headroom close-ups instead of carrying its own (updater_screen.cpp,
