@@ -1,0 +1,11 @@
+# CYD40 upstream integration — test candidate
+
+Upstream: ec4dd67fea3ded2e0067fd5812debd9949675847. This branch must not be promoted to production until the compile, layout, signing and physical-board tests pass. The previous dual-slot candidate exceeded its slot by 393,829 bytes (2,359,909 versus 1,966,080). The new single-main-app layout provides 2,883,584 bytes, with a 1 MiB updater. NVS, OTA data, black box and crash history addresses stay unchanged.
+
+The old-slot stepping-stone targets (cyd40 and cyd40-fast) enable upstream MOVE + UPDATE. The new targets (cyd40-next and cyd40-fast-next) use the larger app partition. Only the latter use the updater layout on USB; never flash a new-layout app alone to a dual-slot board.
+
+The fork's direct-DAC audio, four volume levels, title-bar mute, battery GPIO34 and charging bolt, independent touch calibration and filtering, conservative settings gesture threshold, 115200 serial, and OTA key are retained or reapplied. Upstream now owns the background and settings implementations; older fork graphics-size reductions and cosmetic differences are not automatically carried across. Test each board-specific behavior. Boot-time firmware checks stay disabled for CYD40; manual Wi-Fi update lends the frame buffer.
+
+Both app and updater fetch release files from the fork over CA-validated HTTPS with hostname verification. No insecure TLS or HTTP fallback. The original fork ECDSA key and signed environment identities are retained. The updater requires valid time from the clock or NTP. Verify the Github Pages TLS chain on real hardware.
+
+CI builds both normal/fast new-layout applications and updater images, checks each partition and image size, and separately checks both legacy stepping stones. CI artifacts are unsigned and not for production. The live site, publication workflow and OTA releases remain unchanged. Before promoting, adapt the release workflow to publish signed legacy stepping stones, new-layout firmware and updater images with exact environment IDs, manifests and offsets; confirm migration from both old slots, settings preservation, and recovery from a cancelled or failed update. No physical hardware validation has occurred.

@@ -10,17 +10,20 @@
 #if defined(SQW_UPDATER) || defined(BOOT_SIGNAL)
 
 #include "updater_screen.h"
+#if defined(BOOT_SIGNAL)
+#include "boot_lines.h"
+#endif
 #include <Arduino.h>
 #include <math.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
 #include "updater_art.h"
-#if defined(SQW_SHARE_HEADS) && !defined(SQW_UPDATER)
-#include <esp_partition.h>
-#include <esp_idf_version.h>
-#include <Preferences.h>
+#include "art_shelf.h"
+#ifndef portNUM_PROCESSORS      // the emulator
+#define portNUM_PROCESSORS 2
 #endif
 
+void sdBusRestore() __attribute__((weak));   // sd_log.cpp; absent from the updater app
 namespace UpdScreen {
 namespace {
 
@@ -30,63 +33,10 @@ bool s_headsBound = false;
 
 #if defined(SQW_SHARE_HEADS) && !defined(SQW_UPDATER)
 // SquachWatch on the updater layout carries no close-ups of its own: the
-// updater has the same block in its flash (about 80 KB), so this finds it
-// there, checks it is byte for byte the block this build was made with, and
-// reads it in place. Its place is remembered, so the search is a one-off
-// after each new updater. Not found, or a different updater: no intro and no
-// broadcast, and the board starts the plain way.
-uint32_t rd32(const uint8_t* p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
-bool headerOk(const uint8_t* h) {
-    return !memcmp(h, "SQWHEADS", 8) && rd32(h + 8) == UpdArt::HEADS_HASH && rd32(h + 12) == UpdArt::HEADS_SIZE;
-}
-const uint8_t* findShared() {
-    const esp_partition_t* part = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, "updater");
-    if (!part) { Serial.println("[upd] art: no updater partition"); return nullptr; }
-    uint32_t at = UINT32_MAX;
-    Preferences pr;
-    pr.begin("sqwart", true); const uint32_t cached = pr.getUInt("at", UINT32_MAX); pr.end();
-    uint8_t h[16];
-    if (cached != UINT32_MAX && cached + UpdArt::HEADS_SIZE <= part->size &&
-        esp_partition_read(part, cached, h, sizeof h) == ESP_OK && headerOk(h)) at = cached;
-    if (at == UINT32_MAX) {
-        const uint32_t t0 = millis();
-        uint8_t* buf = (uint8_t*)malloc(4096);
-        if (!buf) return nullptr;
-        for (uint32_t off = 0; off + 4096 <= part->size && at == UINT32_MAX; off += 4096) {
-            if (esp_partition_read(part, off, buf, 4096) != ESP_OK) break;
-            for (uint32_t k = 0; k < 4096; k += 16)
-                if (buf[k] == 'S' && headerOk(buf + k)) { at = off + k; break; }
-        }
-        free(buf);
-        Serial.printf("[upd] art: %s the updater's copy (%u ms)\n", at == UINT32_MAX ? "did not find" : "found", (unsigned)(millis() - t0));
-        if (at == UINT32_MAX) return nullptr;
-        pr.begin("sqwart", false); pr.putUInt("at", at); pr.end();
-    }
-    const uint32_t base = at & ~0xFFFFu;
-    const void* ptr = nullptr;
-#if ESP_IDF_VERSION_MAJOR >= 5
-    esp_partition_mmap_handle_t mh;
-#define MAP_DATA ESP_PARTITION_MMAP_DATA
-#define UNMAP esp_partition_munmap
-#else
-    spi_flash_mmap_handle_t mh;
-#define MAP_DATA SPI_FLASH_MMAP_DATA
-#define UNMAP spi_flash_munmap
-#endif
-    if (esp_partition_mmap(part, base, at - base + UpdArt::HEADS_SIZE, MAP_DATA, &ptr, &mh) != ESP_OK) {
-        Serial.println("[upd] art: could not map the updater's copy"); return nullptr;
-    }
-    const uint8_t* b = (const uint8_t*)ptr + (at - base);
-    uint32_t x = 0x811C9DC5;
-    for (uint32_t i = 16; i < UpdArt::HEADS_SIZE; i++) x = (x ^ b[i]) * 0x01000193u;
-    if (x != UpdArt::HEADS_HASH) {
-        UNMAP(mh);
-        pr.begin("sqwart", false); pr.remove("at"); pr.end();
-        Serial.println("[upd] art: the updater's copy does not match");
-        return nullptr;
-    }
-    return b;   // mapped for good: two flash pages, no RAM
-}
+// updater has the same block in its flash (about 80 KB), and it is read in
+// place there (Shelf::findInUpdater). Not found, or a different updater: no
+// intro and no broadcast, and the board starts the plain way.
+const uint8_t* findShared() { return Shelf::findInUpdater("SQWHEADS", UpdArt::HEADS_HASH, UpdArt::HEADS_SIZE, "at"); }
 #endif
 
 bool bindHeads() {
@@ -165,7 +115,23 @@ char s_from[24] = "", s_to[24] = "";
 
 // The ESP32-P4 boards' TFT_eSPI has no DMA, and their panels never take the
 // direct path anyway (the Tab5 draws into the frame): plain pushes there.
-#if defined(CONFIG_IDF_TARGET_ESP32P4)
+// Plain pushes too on an ESP32-S3 whose panel has no MISO and sits on the
+// default SPI2 port: there TFT_eSPI's initDMA() hands the IDF driver the MOSI
+// pin as MISO as well, the pin is rewired, and every push after it goes
+// nowhere. The Cardputer ADV (no PSRAM, so the intro took this direct path)
+// showed a solid purple screen from 1.54.0, when the intro arrived (#224).
+// The boards that want DMA there move the panel to SPI3 with USE_HSPI_PORT.
+// (By here TFT_eSPI has already turned the -1 into the MOSI pin, so that is
+// what is tested.)
+#if defined(CONFIG_IDF_TARGET_ESP32S3) && defined(TFT_MISO) && defined(TFT_MOSI) && !defined(USE_HSPI_PORT)
+#if TFT_MISO < 0 || TFT_MISO == TFT_MOSI
+#define SQW_INTRO_NO_DMA 1
+#endif
+#endif
+// The C5's updater stood in its first dmaWait() for good (measured on a Marauder
+// V8): the update went in behind a dark screen. SquachWatch itself draws
+// through its frame there, so this is the updater's path alone.
+#if defined(CONFIG_IDF_TARGET_ESP32P4) || defined(CONFIG_IDF_TARGET_ESP32C5) || defined(SQW_INTRO_NO_DMA)
 #define DMA_PUSH(x, y, w, h, p) s_tft->pushImage(x, y, w, h, p)
 #define DMA_WAIT()              do {} while (0)
 #define DMA_INIT(t)             do {} while (0)
@@ -185,7 +151,11 @@ size_t    s_scratchLen = 0;
 bool      s_live = false;
 char      s_liveLine[48] = "";
 int       s_liveBig = 0, s_liveB = 0, s_liveW = 0;
-uint8_t  s_row[320], s_mrow[320];     // one unpacked picture row, and its mouth row
+// One unpacked picture row and its mouth row, the panel's row and a baked
+// row's middle: about 2.4 KB, cut from the end of the lent buffer while the
+// intro runs (workFrom) rather than kept for good -- a plain CYD needs that
+// heap for its SD card (2026-12-18).
+uint8_t*  s_row = nullptr; uint8_t* s_mrow = nullptr;
 
 // ---- colours -------------------------------------------------------------------
 
@@ -346,7 +316,18 @@ uint8_t* s_bakeM = nullptr;                    // the mouth-open rows, s_bw x s_
 int s_bw = 0, s_bh = 0, s_bCap = 0, s_mY0 = 0, s_mRows = 0, s_mCap = 0;
 int s_kPid = -1, s_kGhost = 0; float s_kS = 0; bool s_kMirror = false;
 uint16_t s_pal[32];                            // his colours, copied into RAM
-uint16_t s_rib[UPD_MAXW + 128];                     // one row of the panel, long enough to slide
+constexpr int RIB_N = UPD_MAXW + 128;          // one row of the panel, long enough to slide
+constexpr int MAIN_N = UPD_MAXW + 2 * BPAD;
+constexpr size_t WORK_BYTES = (size_t)RIB_N * 2 + 640 + MAIN_N * 2;
+uint16_t* s_rib = nullptr;
+uint8_t*  s_main = nullptr;
+uint8_t*  s_oneRow = nullptr;                  // the one row made while drawing (himSrc)
+int       s_oneKey = -1;
+void workFrom(uint8_t* p) {
+    s_oneKey = -1;
+    if (!p) { s_rib = nullptr; s_row = s_mrow = s_main = s_oneRow = nullptr; return; }
+    s_rib = (uint16_t*)p; s_row = p + RIB_N * 2; s_mrow = s_row + 320; s_main = s_mrow + 320; s_oneRow = s_main + MAIN_N;
+}
 
 // ---- unpacking a picture row ----------------------------------------------------------
 
@@ -359,7 +340,7 @@ void unpack(const Pic& p, int y, uint8_t* out) {
 
 // Scale one source row to screen columns, then lay the copies around it.
 void bakeRow(const Pic& p, const uint8_t* src, int span, float inv, bool mirror, int fr, int gdx, uint8_t* out) {
-    static uint8_t main_[UPD_MAXW + 2 * BPAD];
+    uint8_t* const main_ = s_main;
     memset(main_, 0, s_bw);
     const int32_t step = (int32_t)(inv * 65536);
     int32_t acc = 0;
@@ -380,21 +361,43 @@ void bakeRow(const Pic& p, const uint8_t* src, int span, float inv, bool mirror,
     }
 }
 
+// What the rows on show are made from, kept so that one can be made later.
+Pic   s_pic;
+int   s_span = 0, s_fr = 0, s_mouthH = 0;
+int   s_wantH = 0, s_wantM = 0;                // the rows he needs; s_bh and s_mRows are the ones that are baked
+float s_inv = 1.0f;
+void makeRow(int sy, bool mouth, uint8_t* out) {
+    const Pic& p = s_pic;
+    if (sy >= p.h) { memset(out, 0, s_bw); return; }
+    unpack(p, sy, s_row);
+    if (mouth && sy >= p.my && sy < p.my + s_mouthH) {
+        unpack(p, p.my + (int)((sy - p.my) / 1.8f), s_mrow);
+        const int a0 = max(0, p.mx - 1), a1 = min((int)p.w - 1, p.mx + p.mw);
+        for (int i = a0; i <= a1; i++) s_row[i] = s_mrow[i];
+    }
+    bakeRow(p, s_row, s_span, s_inv, s_kMirror, s_fr, s_kGhost, out);
+}
+
 bool bake(const Pic& p, int pid, float S, bool mirror, int fr, int gdx, int maxRows, int mouthH) {
     if (pid == s_kPid && S == s_kS && mirror == s_kMirror && gdx == s_kGhost) return s_bake != nullptr;
-    const float inv = 1.0f / S;
-    const int span = (int)ceilf(p.w * S);
-    s_bw = span + 2 * BPAD;
-    s_bh = min((int)ceilf(p.h * S), maxRows);
+    s_pic = p; s_inv = 1.0f / S; s_fr = fr; s_mouthH = mouthH; s_kMirror = mirror; s_kGhost = gdx; s_oneKey = -1;
+    s_span = (int)ceilf(p.w * S);
+    s_bw = s_span + 2 * BPAD;
+    s_wantH = s_bh = max(0, min((int)ceilf(p.h * S), maxRows));
     // the mouth's rows sit right after his, in the same block
     s_mRows = 0;
     if (p.mx >= 0 && mouthH > 0) {
         s_mY0 = (int)(p.my * S);
         s_mRows = max(0, min(s_bh, (int)ceilf((p.my + mouthH) * S) + 1) - s_mY0);
     }
-    if (s_scratch) {                       // the boot intro: the lent buffer, no more
+    s_wantM = s_mRows;
+    if (s_scratch) {
+        // The boot intro and the broadcast: the lent buffer, no more. It is the
+        // same 76 KB on a 480x320 screen, where he is a third bigger and the
+        // strips take more of it: his lower half did not fit and was not drawn.
+        // The rows past the end are made as they are needed (himSrc).
         const int fit = (int)(s_scratchLen / s_bw);
-        if (s_bh + s_mRows > fit) { s_bh = max(0, fit - s_mRows); if (s_bh < s_mY0 + s_mRows) s_mRows = 0, s_bh = fit; }
+        if (s_bh + s_mRows > fit) { s_mRows = 0; s_bh = min(s_bh, fit); }
         s_bake = s_scratch;
         s_bCap = (int)s_scratchLen;
     } else {
@@ -409,28 +412,25 @@ bool bake(const Pic& p, int pid, float S, bool mirror, int fr, int gdx, int maxR
     s_bakeM = s_bake + s_bw * s_bh;
     int last = -1;
     for (int r = 0; r < s_bh; r++) {
-        const int sy = (int)(r * inv);
-        if (sy >= p.h) { memset(s_bake + r * s_bw, 0, s_bw); continue; }
-        if (sy == last) { memcpy(s_bake + r * s_bw, s_bake + (r - 1) * s_bw, s_bw); continue; }
-        last = sy;
-        unpack(p, sy, s_row);
-        bakeRow(p, s_row, span, inv, mirror, fr, gdx, s_bake + r * s_bw);
+        const int sy = (int)(r * s_inv);
+        if (sy == last) memcpy(s_bake + r * s_bw, s_bake + (r - 1) * s_bw, s_bw);
+        else makeRow(last = sy, false, s_bake + r * s_bw);
     }
     // the mouth, opened: its rows only
-    if (s_mRows > 0) {
-        for (int r = 0; r < s_mRows; r++) {
-            const int sy = (int)((s_mY0 + r) * inv);
-            unpack(p, min(sy, p.h - 1), s_row);
-            if (sy >= p.my && sy < p.my + mouthH) {
-                unpack(p, p.my + (int)((sy - p.my) / 1.8f), s_mrow);
-                const int a0 = max(0, p.mx - 1), a1 = min((int)p.w - 1, p.mx + p.mw);
-                for (int i = a0; i <= a1; i++) s_row[i] = s_mrow[i];
-            }
-            bakeRow(p, s_row, span, inv, mirror, fr, gdx, s_bakeM + r * s_bw);
-        }
-    }
-    s_kPid = pid; s_kS = S; s_kMirror = mirror; s_kGhost = gdx;
+    for (int r = 0; r < s_mRows; r++) makeRow((int)((s_mY0 + r) * s_inv), true, s_bakeM + r * s_bw);
+    s_kPid = pid; s_kS = S;
     return true;
+}
+// His row r, s_bw wide: baked, or made now if there was no room to keep it. Null past his edge.
+const uint8_t* himSrc(int r, bool talk) {
+    if (r < 0 || r >= s_wantH) return nullptr;
+    const bool mouth = talk && r >= s_mY0 && r < s_mY0 + s_wantM;
+    if (mouth && s_mRows) return s_bakeM + (r - s_mY0) * s_bw;
+    if (!mouth && r < s_bh) return s_bake + r * s_bw;
+    if (!s_oneRow || s_bw > MAIN_N) return nullptr;
+    const int sy = (int)(r * s_inv), key = sy * 2 + mouth;
+    if (key != s_oneKey) { makeRow(sy, mouth, s_oneRow); s_oneKey = key; }
+    return s_oneRow;
 }
 
 // One screen row of him, from a baked row placed at screen x `off`.
@@ -569,7 +569,7 @@ void frame(uint32_t ms) {
 
     // the panel's row, once: every screen row is this, slid along
     const int rwi = max(4, (int)lround(rw));
-    for (int i = 0; i < W + rwi && i < (int)(sizeof s_rib / 2); i++) {
+    for (int i = 0; i < W + rwi && i < RIB_N; i++) {
         const int u = (i % rwi) * 100 / rwi;
         s_rib[i] = tones[u < 12 ? 0 : u < 45 ? 1 : u < 80 ? 2 : 3];
     }
@@ -624,12 +624,12 @@ void frame(uint32_t ms) {
         // 2. Squachy, from the bake: leaned and torn a row at a time
         if (baked) for (int yy = 0; yy < rows; yy++) {
             const int r = s_y0 + yy - h.Y;
-            if (r < 0 || r >= s_bh) continue;
+            const uint8_t* src = himSrc(r, h.talk);
+            if (!src) continue;
             const int sy = (int)(r * h.inv);
             const int blockY = sy / 3 * 3;
             const int lean = (int)lroundf(h.shear * (blockY - h.fy) * h.S);
             const int tear = h.tears && rnd((blockY >> 3) + h.tearSeed) > 0.985 ? (int)lround((rnd(blockY + h.tearSeed) - 0.5) * 10) : 0;
-            const uint8_t* src = (h.talk && r >= s_mY0 && r < s_mY0 + s_mRows) ? s_bakeM + (r - s_mY0) * s_bw : s_bake + r * s_bw;
             himRow(s_buf + yy * W, src, h.X - BPAD + lean + tear, CYAN, PINK);
         }
 
@@ -727,14 +727,17 @@ void task(void*) {
                           (unsigned long)(s_tBg / 20000), (unsigned long)(s_tSq / 20000), (unsigned long)(s_tTxt / 20000), (unsigned long)(s_tTape / 20000), (unsigned long)(s_tWait / 20000));
             slow = 0; s_tBg = s_tSq = s_tTxt = s_tTape = s_tWait = 0;
         }
-        vTaskDelay(pdMS_TO_TICKS(dt < 50 ? 50 - dt : 1));   // up to ~20 frames a second, and a breath for the download
+        // Up to ~20 frames a second, and a breath for the download: a longer
+        // one where the two share the only core.
+        vTaskDelay(pdMS_TO_TICKS(dt < 50 ? 50 - dt : portNUM_PROCESSORS > 1 ? 1 : 20));
     }
 }
 
 }  // namespace
 
-bool artReady() { return bindHeads(); }
-void forgetArt() { s_headsBound = false; }
+const uint8_t* plainFace() { return UpdArt::GLCD; }
+bool artReady() { const bool heads = bindHeads(); return Shelf::ready() && heads; }
+void forgetArt() { s_headsBound = false; Shelf::forget(); }
 
 void begin(TFT_eSPI& tft, const char* from, const char* to) {
     s_tft = &tft;
@@ -748,11 +751,13 @@ void begin(TFT_eSPI& tft, const char* from, const char* to) {
     for (int i = 0; i < 32; i++) s_pal[i] = i < (int)(sizeof UpdArt::PAL / 2) ? UpdArt::PAL[i] : 0;
     // DMA-capable for TFT_eSPI's push; anywhere for a board's own pusher.
     for (auto& b : s_bufs) b = (uint16_t*)heap_caps_malloc(W * SH * 2, s_push ? MALLOC_CAP_8BIT : (MALLOC_CAP_DMA | MALLOC_CAP_8BIT));
+    if (!s_rib) workFrom((uint8_t*)malloc(WORK_BYTES));   // the updater has the heap; kept
     tft.setSwapBytes(true);
     if (!s_push) DMA_INIT(tft);
     clearBorders(s_bufs[0]);
-    // Core 1: core 0 carries the WiFi, and the download must not wait on pictures.
-    xTaskCreatePinnedToCore(task, "updscreen", 6144, nullptr, 1, nullptr, 1);
+    // Core 1: core 0 carries the WiFi, and the download must not wait on
+    // pictures. The C5 has one core, and asking for the other stops the program.
+    xTaskCreatePinnedToCore(task, "updscreen", 6144, nullptr, 1, nullptr, portNUM_PROCESSORS > 1 ? 1 : 0);
 }
 void set(Moment m, const char* why) {
     if (why) snprintf(s_why, sizeof s_why, "%s", why);
@@ -777,7 +782,8 @@ bool beginInApp(TFT_eSPI& tft, uint8_t* lend, size_t len, const char* from, cons
     s_bufs[0] = (uint16_t*)lend;
     s_bufs[1] = (uint16_t*)(lend + strip);
     s_scratch = lend + 2 * strip;
-    s_scratchLen = len - 2 * strip;
+    s_scratchLen = len - 2 * strip - WORK_BYTES;   // the check above leaves 16 KB
+    workFrom(s_scratch + s_scratchLen);
     s_kPid = -1;
     snprintf(s_from, sizeof s_from, "%s", from ? from : "");
     snprintf(s_to, sizeof s_to, "%s", to ? to : "");
@@ -790,8 +796,10 @@ bool beginInApp(TFT_eSPI& tft, uint8_t* lend, size_t len, const char* from, cons
 void drawInApp(uint32_t ms) { if (s_bufs[0]) frame(ms); }
 void endInApp() {
     if (s_tft && !s_push) waitPush();
+    if (sdBusRestore) sdBusRestore();   // the DMA set-up took the card's MISO (sd_log.h)
     s_bufs[0] = s_bufs[1] = nullptr;
     s_scratch = nullptr; s_scratchLen = 0; s_bake = nullptr; s_kPid = -1;
+    workFrom(nullptr);
 }
 #endif
 void retryAt(uint32_t when) { s_retryAt = when; }
@@ -849,11 +857,6 @@ const Scene SHORT[] = {
 };
 
 // the boot lines (ui_boot.cpp's own), said with his stutter
-const char* const BOOT_LINES[] = {
-    "Surveillance state? Not on my watch.", "Smile! I'm watching the watchers.", "No cameras were harmed. Yet.",
-    "Privacy is dead. I'm the eulogy.", "Big Brother's ugly cousin, actually.", "I collect MAC addresses, not friends.",
-    "They see everything. I see them too.", "Somewhere, a camera just got nervous.", "Not paranoid. Just well-informed.",
-    "Trust no lens.", "Detecting nonsense since day one." };
 const char* const SIGNOFF[] = { "S-s-stay paranoid.", "W-w-we're watching back.", "Eyes open. M-m-mine are.", "Back to the show." };
 const char* const QUIPS[] = { "C-c-close enough for you?", "I see you s-s-seeing me.", "Personal space is a m-m-myth.",
                               "Boop. Y-y-you've been scanned.", "Adjust your t-t-tinfoil.", "Smile. You're on S-s-SquachWatch." };
@@ -863,6 +866,7 @@ const Scene* s_rec = nullptr;
 int s_recN = 0;
 uint32_t s_recTotal = 0, s_recHome = 0;
 bool s_bootOn = false;
+bool s_showCut = false;   // the show's cut: no STARTING bar
 char s_bootLine[64] = "", s_ver[16] = "";
 const char* s_signoff = SIGNOFF[0];
 const char* s_quip = QUIPS[0];
@@ -940,7 +944,7 @@ void snowRows(uint32_t q, int rows) {
 void ribsRows(int rows, const uint16_t* tones, uint32_t ms) {
     const double rw = 30 * K, slope = sin(ms / 1700.0) * 0.9, off = ms / 14.0;
     const int rwi = max(4, (int)lround(rw));
-    for (int i = 0; i < W + rwi && i < (int)(sizeof s_rib / 2); i++) { const int u = (i % rwi) * 100 / rwi; s_rib[i] = tones[u < 12 ? 0 : u < 45 ? 1 : u < 80 ? 2 : 3]; }
+    for (int i = 0; i < W + rwi && i < RIB_N; i++) { const int u = (i % rwi) * 100 / rwi; s_rib[i] = tones[u < 12 ? 0 : u < 45 ? 1 : u < 80 ? 2 : 3]; }
     for (int yy = 0; yy < rows; yy++) {
         int pos = (int)fmod((s_y0 + yy) * slope + off, (double)rwi);
         if (pos < 0) pos += rwi;
@@ -958,10 +962,8 @@ void barsRows(int rows) {
 // Squachy's baked rows into this strip, his top-left at (X, Y)
 void himRows(int rows, int X, int Y, bool talk) {
     for (int yy = 0; yy < rows; yy++) {
-        const int r = s_y0 + yy - Y;
-        if (r < 0 || r >= s_bh) continue;
-        const uint8_t* src = (talk && r >= s_mY0 && r < s_mY0 + s_mRows) ? s_bakeM + (r - s_mY0) * s_bw : s_bake + r * s_bw;
-        himRow(s_buf + yy * W, src, X - BPAD, CYAN, PINK);
+        const uint8_t* src = himSrc(s_y0 + yy - Y, talk);
+        if (src) himRow(s_buf + yy * W, src, X - BPAD, CYAN, PINK);
     }
 }
 
@@ -990,7 +992,8 @@ void bootFrame(uint32_t ms) {
     // the strip's layout: the title on the left, the version, steps and status stacked right
     const int pad = (int)lroundf(4 * k);
     const int rightH = 8 * big + pad + 8 * big;
-    const int lowerH = (int)(2 * k) + pad + max(s_mdBot - s_mdTop, rightH) + pad, ly = H - lowerH;
+    // the show's cut has no strip: its room goes to him, so the face punch-in fills the screen
+    const int lowerH = s_showCut ? (int)lroundf(4 * k) : (int)(2 * k) + pad + max(s_mdBot - s_mdTop, rightH) + pad, ly = H - lowerH;
     const int titleY = ly + (int)(2 * k) + pad - s_mdTop, row1 = ly + (int)(2 * k) + pad, row2 = row1 + 8 * big + pad;
     const int step = min(5, (int)(prog * 6));
 
@@ -1038,7 +1041,8 @@ void bootFrame(uint32_t ms) {
         const int f = (ms / 120) % 2;
         const bool alt = (ms / 90) % 2;
         const int bid = right ? (alt ? UpdArt::PULL0 : UpdArt::STRAIN0) + f : (alt ? UpdArt::DANCE0 : UpdArt::PULL0) + f;
-        const Pic& P = UpdArt::BODY_PICS[bid];
+        const UpdArt::PicSpec& B = UpdArt::BODY_SPECS[bid];
+        const Pic P = { Shelf::g_base + B.rle, (const uint16_t*)(Shelf::g_base + B.offs), B.w, B.h, B.fx, B.fy, B.mx, B.my, B.mw, B.mh };
         const float hop = fabsf(sinf(ms / 55.0f)) * 9 * k;
         const int foot = ly + 6;
         hx = (int)lroundf(right ? x - P.fx : x - (P.w - P.fx));
@@ -1047,8 +1051,9 @@ void bootFrame(uint32_t ms) {
         dashDir = right ? 1 : -1; dashX0 = (int)lroundf(x - 65); dashTop = (int)lroundf(foot - 110 - hop);
     } else if (sc.k == SK::CARD && sc.act == Act::PUNCH && at >= 50) {
         const Pic& P = PICS[UpdArt::CHEER0];
-        const float faceTop = P.fy - 48, faceBot = P.mx >= 0 ? P.my + P.mh + 14 : P.fy + 52;
-        const float S = (ly - areaTop) * 1.05f / (faceBot - faceTop);
+        // the boot crops in on his face; the show's cut keeps his whole head, hair to chin
+        const float faceTop = s_showCut ? 0.0f : P.fy - 48, faceBot = P.mx >= 0 ? P.my + P.mh + 14 : P.fy + 52;
+        const float S = (ly - areaTop) * (s_showCut ? 0.94f : 1.05f) / (faceBot - faceTop);
         const int shake = at < 260 ? (int)lround((rnd(ms / 30) - 0.5) * 8 * k) : 0;
         hx = (int)lroundf(W / 2.0f - P.fx * S) + shake;
         hy = (int)lroundf(areaTop + (ly - areaTop) / 2.0f - (faceTop + faceBot) / 2 * S) + shake / 2;
@@ -1162,7 +1167,7 @@ void bootFrame(uint32_t ms) {
                 osd = strip = true;
                 break;
         }
-        if (strip) {   // the strip along the bottom
+        if (strip && !s_showCut) {   // the strip along the bottom (not in the show's cut)
             fill(0, ly, W, lowerH, BLACK); fill(0, ly, W, (int)(2 * k), VPINK);
             word(8 * k, titleY, "SQUACHWATCH", false, 1.0f, VPINK);
             textR(W - (int)(8 * k), row1, s_ver, GREY, big);
@@ -1207,8 +1212,9 @@ void stutter(const char* s, char* out, size_t cap) {
 
 }  // namespace
 
+void setShowCut(bool on) { s_showCut = on; }
 bool beginBoot(TFT_eSPI& tft, uint8_t* lend, size_t len, bool full, const char* version) {
-    if (!bindHeads()) return false;
+    if (!bindHeads() || !Shelf::ready()) return false;
     s_tft = &tft;
     fit(tft.width(), tft.height());
     const size_t strip = (size_t)W * SH * 2;
@@ -1216,7 +1222,8 @@ bool beginBoot(TFT_eSPI& tft, uint8_t* lend, size_t len, bool full, const char* 
     s_bufs[0] = (uint16_t*)lend;
     s_bufs[1] = (uint16_t*)(lend + strip);
     s_scratch = lend + 2 * strip;
-    s_scratchLen = len - 2 * strip;
+    s_scratchLen = len - 2 * strip - WORK_BYTES;   // the check above leaves 16 KB
+    workFrom(s_scratch + s_scratchLen);
     s_kPid = -1;
     for (int i = 0; i < 32; i++) s_pal[i] = i < (int)(sizeof UpdArt::PAL / 2) ? UpdArt::PAL[i] : 0;
     s_rec = full ? FULL : SHORT;
@@ -1224,7 +1231,7 @@ bool beginBoot(TFT_eSPI& tft, uint8_t* lend, size_t len, bool full, const char* 
     s_recTotal = s_recHome = 0;
     for (int i = 0; i < s_recN; i++) { s_recTotal += s_rec[i].ms; if (s_rec[i].k == SK::HOME) s_recHome += s_rec[i].ms; }
     const uint32_t r = esp_random();
-    stutter(BOOT_LINES[r % (sizeof BOOT_LINES / sizeof BOOT_LINES[0])], s_bootLine, sizeof s_bootLine);
+    stutter(BOOT_LINES[pickBootLine(r & 0xFF)], s_bootLine, sizeof s_bootLine);
     s_signoff = SIGNOFF[(r >> 8) % (sizeof SIGNOFF / sizeof SIGNOFF[0])];
     s_quip = QUIPS[(r >> 16) % (sizeof QUIPS / sizeof QUIPS[0])];
     // "v1.54.0", without the build's git suffix
@@ -1252,9 +1259,11 @@ bool drawBoot(uint32_t ms) {
 }
 void endBoot() {
     if (s_tft) waitPush();
+    if (sdBusRestore) sdBusRestore();   // the DMA set-up took the card's MISO (sd_log.h)
     s_bootOn = false;
     s_bufs[0] = s_bufs[1] = nullptr;
     s_scratch = nullptr; s_scratchLen = 0; s_bake = nullptr; s_kPid = -1;
+    workFrom(nullptr);
 }
 #endif  // BOOT_SIGNAL
 

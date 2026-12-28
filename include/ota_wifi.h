@@ -2,8 +2,7 @@
 //
 // The board finds nearby networks, you pick yours and type the password on
 // the board, and it downloads the latest release for its own build straight
-// from the configured release site (GitHub Pages over HTTPS on CYD40). No
-// computer or browser is needed, so it works for anybody --
+// from squachwatch.com. No computer, no browser, so it works for anybody --
 // iPhone owners included. Everything that makes the install itself safe is in
 // OtaCore (ota_core.h); this file only gets the bytes there.
 //
@@ -21,9 +20,9 @@
 //
 // OTA_WIFI_BASE overrides where it downloads from, for a bench test against a
 // local server: PLATFORMIO_BUILD_FLAGS='-DOTA_WIFI_BASE=\"http://192.168.4.42:8767/\"'.
-// CYD40 uses HTTPS and the fork's own signing key; the other upstream builds
-// use their existing HTTP endpoint. OTA_TEST_NO_DNS tests the fallback
-// addresses on upstream HTTP only; a secure connection requires hostname/SNI.
+// Plain http is accepted there and nowhere else by default.
+// -DOTA_TEST_NO_DNS makes every name lookup "fail", to prove the fallback to
+// squachwatch.com's fixed addresses (see connectSite() in ota_wifi.cpp).
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
@@ -64,9 +63,6 @@ void tick(uint32_t now);
 void rescan();
 
 State       state();
-// True until the update worker has fully exited, even if State is already OFF.
-// Lets the CYD40 UI restore its display buffer without racing a TLS request.
-bool        taskActive();
 uint8_t     netCount();
 const Net*  net(uint8_t i);
 
@@ -112,6 +108,9 @@ void connectSaved();
 // whole mode, so detection is paused properly rather than stalled.
 // False when there is no saved network, or nothing came back in time.
 bool bootCheck(uint32_t budgetMs);
+// What the boot check is for: the update check (UPDATE CHECK), NEWSROOM's
+// headlines (NEWS FEED, news_feed.h), or both. Both by default.
+void setBootWants(bool updates, bool news);
 // A line for the screen while the boot check refreshes the updater (the
 // updater layout only; see refreshUpdater in ota_wifi.cpp).
 void setNoteHook(void (*fn)(const char*));
@@ -127,6 +126,7 @@ void        install();          // READY -> DOWNLOADING
 
 // From FAILED, before anything was downloaded: back to the network list.
 bool        canTryAgain();
+bool        taskActive();
 void        tryAgain();
 
 uint8_t     percent();

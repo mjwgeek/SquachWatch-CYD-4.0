@@ -115,6 +115,7 @@ char s_otherVer[32] = "";
 bool s_otherOk      = false;
 
 bool        s_probation = false;
+bool        s_justConfirmed = false;   // takeJustConfirmed(): once, as a fresh install confirms
 const char* s_noteHead  = nullptr;
 const char* s_noteSub   = nullptr;
 bool        s_noteGood  = false;
@@ -165,6 +166,13 @@ const char* failWords(Fail f) {
         case Fail::LOST_CONNECTION: return "The browser disconnected. Your current version is untouched. Try again closer to the board.";
         case Fail::BAD_CODE:        return "The wrong code was entered three times. Start again for a new code.";
         case Fail::TOO_BIG:
+#if defined(MARAUDER_V8) || defined(ZLX_ESP32_2)
+            // On partitions_updater_8mb.csv since 2026-12-25. One still on the
+            // two 3.5 MB slots needs a USB install for it: this chip will not
+            // rewrite its own table (the CYDs' WiFi move, ota_move.h).
+            if (maxImageSize() && maxImageSize() < 0x400000)
+                return "Bigger updates need one USB install from squachwatch.com. Nothing was changed.";
+#endif
 #if defined(SQW_FLASH_8MB)
             // The StickS3 and Cardputer ADV moved to 3.5 MB slots
             // (partitions_ota_8mb.csv) on 2026-12-02. One still on the CYDs'
@@ -184,21 +192,12 @@ const char* failWords(Fail f) {
         case Fail::RADIO_BUSY:      return "Bluetooth was busy. Leave this screen and try again.";
         case Fail::WIFI_NOT_FOUND:  return "Couldn't find that WiFi network. Move closer to the router and try again.";
         case Fail::WIFI_PASSWORD:   return "Couldn't join that WiFi network. Check the password and try again.";
-#if defined(CYD40)
-        case Fail::NO_SITE:         return "Joined WiFi, but could not connect to mjwgeek.github.io.";
-        case Fail::SIGN_IN:         return "This WiFi requires sign-in. Try a phone hotspot or your home WiFi.";
-        case Fail::NET_BLOCKED:     return "GitHub Pages was blocked or returned an unexpected reply.";
-        case Fail::SITE_SLOW:       return "GitHub Pages did not answer in time. Try again.";
-        case Fail::SITE_DOWN:       return "GitHub Pages returned a server error. Try again later.";
-        case Fail::HTTPS_ONLY:      return "GitHub Pages needs HTTPS. Update over USB if TLS fails.";
-#else
         case Fail::NO_SITE:         return "Joined WiFi, but couldn't connect to squachwatch.com. Is this network online?";
         case Fail::SIGN_IN:         return "This WiFi wants you to sign in first. Do that on your phone, then try again.";
         case Fail::NET_BLOCKED:     return "This network blocks squachwatch.com. Try a phone hotspot or the USB flasher.";
         case Fail::SITE_SLOW:       return "squachwatch.com didn't answer in time. Try again in a minute.";
         case Fail::SITE_DOWN:       return "squachwatch.com is having trouble. Try again later.";
         case Fail::HTTPS_ONLY:      return "squachwatch.com wants a secure link this board can't make. Use the USB flasher.";
-#endif
         case Fail::NOT_SIGNED:      return "The latest release can't be installed over the air yet. Use the USB flasher.";
         case Fail::TOO_OLD:         return "That firmware is older than the one running. Nothing was changed.";
         case Fail::LOW_MEMORY:      return "Not enough memory to download. Restart the board and try again.";
@@ -213,7 +212,23 @@ bool updaterLayout() {
     return s_is == 1;
 }
 
-bool available() { return updaterLayout() || esp_ota_get_next_update_partition(nullptr) != nullptr; }
+// Launcher lives in a "test" app partition, or on the P4 in the factory one.
+// None of our own tables has a test app, and the only factory app in them is
+// the updater.
+bool underLauncher() {
+    static int8_t s_is = -1;
+    if (s_is < 0) {
+        const esp_partition_t* run = esp_ota_get_running_partition();
+        const esp_partition_t* t = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_TEST, nullptr);
+        const esp_partition_t* f = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, nullptr);
+        s_is = (t && t != run) || (f && f != run && strcmp(f->label, "updater") != 0);
+        if (s_is) Serial.println("[ota] installed by Launcher: updates are its job");
+    }
+    return s_is == 1;
+}
+
+bool available() { return !underLauncher() && (updaterLayout() || esp_ota_get_next_update_partition(nullptr) != nullptr); }
+bool online()    { return underLauncher() || available(); }
 
 const char* runningSlot() {
     const esp_partition_t* p = esp_ota_get_running_partition();
@@ -365,7 +380,7 @@ void boot() {
     }
 }
 
-bool confirmationPending() { return s_probation; }
+bool takeJustConfirmed() { const bool j = s_justConfirmed; s_justConfirmed = false; return j; }
 
 void tick(uint32_t now) {
     if (s_restart && now >= s_restartAt) {
@@ -376,6 +391,7 @@ void tick(uint32_t now) {
     if (!s_probation || now < CONFIRM_MS) return;
     s_probation = false;
     if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) return;
+    s_justConfirmed = true;
     Preferences p;
     p.begin(NVS_NS, false);
     p.remove("try");
@@ -413,6 +429,7 @@ const char* takeBootNote(const char** sub, bool* good) {
 void refreshOther() {
     s_otherOk     = false;
     s_otherVer[0] = '\0';
+    if (underLauncher()) return;             // its slots come and go: what we remember of one says nothing
     const esp_partition_t* other = esp_ota_get_next_update_partition(nullptr);
     // With one SquachWatch slot the "next" one wraps round to this one.
     if (!other || other == esp_ota_get_running_partition()) return;
@@ -506,6 +523,9 @@ Fail handToUpdater(const char* ssid, const char* pass, const char* target) {
 
 Fail begin(uint32_t size, const uint8_t* sig, uint8_t sigLen) {
     abort();
+#if !defined(SQW_UPDATER)
+    if (underLauncher()) return Fail::WRITE_ERROR;   // the slot after ours is somebody else's
+#endif
     const esp_partition_t* target = esp_ota_get_next_update_partition(nullptr);
     if (!target || target == esp_ota_get_running_partition()) return Fail::WRITE_ERROR;
     if (size < 1024 || size > target->size) return Fail::TOO_BIG;
@@ -563,6 +583,23 @@ Fail begin(uint32_t size, const uint8_t* sig, uint8_t sigLen) {
         Serial.printf("[ota] esp_ota_begin failed: 0x%x\n", (unsigned)e);
         return Fail::WRITE_ERROR;
     }
+    // The slot's record says what last BOOTED there, and from here on that is
+    // no longer what it holds. Left in place, a download that is then refused
+    // (a bad signature, say) would sit in the slot still labelled as the old
+    // trusted version, and SWITCH TO would boot it. A good image writes its
+    // own record the first time it runs.
+    {
+        Preferences p;
+        p.begin(NVS_NS, false);
+        char key[16];
+        snprintf(key, sizeof key, "v_%s", target->label);
+        p.remove(key);
+        snprintf(key, sizeof key, "e_%s", target->label);
+        p.remove(key);
+        p.end();
+        s_otherOk     = false;
+        s_otherVer[0] = '\0';
+    }
     return Fail::NONE;
 }
 
@@ -618,9 +655,14 @@ Fail finish() {
         }
         Serial.printf("[ota] the image says it is %s\n", s_imgVer);
     } else {
-        // A release from before the marker existed. Its signature still has
-        // to check out; there is simply no version in it to compare.
-        Serial.println("[ota] the image carries no version marker");
+        // No marker that reads: a release from before the marker worked
+        // (v1.19.0 and older), so older than anything that runs this code.
+        // Taken as one, it was the gap in the rule above -- somebody on the
+        // network could answer with an old, genuinely signed release and it
+        // went in, since there was no version to compare.
+        Serial.printf("[ota] refused: the image carries no version marker, so it predates %s\n", runningVersion());
+        abort();
+        return Fail::TOO_OLD;
     }
 
     // esp_ota_end() checks the image itself: its segments and its own hash.
@@ -713,6 +755,27 @@ const char* testVersionDecision(const char* version) {
     s_imgVer[0] = 0;
     return out;
 }
+
+void peekReset() {
+    lock();
+    s_tagMatch  = 0;
+    s_verTaking = false;
+    s_verFound  = false;
+    s_imgVer[0] = 0;
+    unlock();
+}
+bool peekFeed(const uint8_t* data, size_t len) {
+    lock();
+    scanVersion(data, len);
+    const bool found = s_verFound;
+    unlock();
+    return found;
+}
+Fail peekVerdict() {
+    if (!s_verFound) return Fail::TOO_OLD;   // no marker: v1.19.0 or older, which finish() refuses too
+    return verNewer(runningVersion(), s_imgVer) ? Fail::TOO_OLD : Fail::NONE;
+}
+const char* peekVersion() { return s_verFound ? s_imgVer : ""; }
 
 void abort() {
     lock();

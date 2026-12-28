@@ -1,5 +1,11 @@
 // SquachWatch-CYD — the pet. See pet.h.
+#if defined(ESP_PLATFORM)
+#include <new>
+#include "word_ram.h"
+#include <esp_heap_caps.h>
+#endif
 #include "pet.h"
+#include "due.h"
 #include "theme.h"
 #include "squachy.h"
 #include "lil_guy.h"
@@ -87,56 +93,7 @@ static const char* const QUIPS[] = {
 };
 static const uint8_t QUIPS_N = sizeof(QUIPS) / sizeof(QUIPS[0]);
 
-// ---- the arc ------------------------------------------------------------
-// One parabola, paused at the top. That is the whole trick, and it is why
-// he comes down exactly the way he went up: the ascent and the descent are
-// two halves of the SAME flight under the same constant, not two animations
-// that happen to look similar. Freezing at the apex to sit and talk does not
-// change either half.
-//
-// G is in pixels per millisecond squared. At this value a jump to a typical
-// head height takes a little under half a second, which is quick enough to
-// read as a leap rather than a float.
-static const float    G        = 0.0018f;
-static const uint32_t PERCH_MS = 3200;      // long enough to read the line
-// One visit in four ends up on his head. The climb is the best thing he
-// does and it was happening every single time, which is the fastest way to
-// make a good gag ordinary -- by the third viewing it is a cutscene. The
-// other three visits he just walks on, insults him, and leaves.
-static const int      PERCH_ODDS = 4;
-// Four now, which is what was wanted all along. It was three while the
-// title bar existed: standing on Squachy's crown there were only about 28
-// pixels above his skull, and a 40-tall sprite had to either lose a third
-// of itself behind the bar or sink its feet to his eyes. The bar is gone,
-// those rows are the background's, and he fits at full size.
-static const int      SCALE    = 3;
-static const int      SPR      = LILGUY_W * SCALE;   // 40 across and tall
-static const float    RUN_PXMS = 0.075f;    // 75 px a second, a trot
-
-// HECKLE is the common visit and PERCH is the rare one. He turns up, stops
-// beside Squachy, says his piece and carries on; only occasionally does he
-// bother climbing. Nothing about the jump changed -- it just stopped being
-// the only thing he does, which is what made it stop reading as a routine.
-enum class Phase : uint8_t { AWAY, RUN_IN, HECKLE, UP, PERCH, DOWN, RUN_OUT };
-
-static Phase     s_phase   = Phase::AWAY;
-static uint32_t  s_nextAt  = 0;             // when he next turns up
-static uint32_t  s_at      = 0;             // when the current phase began
-// Decided once, on arrival, so every phase after it agrees about where this
-// visit is going.
-static bool      s_willPerch = false;
-static bool      s_fromLeft= true;
-static uint8_t   s_quip    = 0;
-static float     s_x       = -100.0f;
-static float     s_y       = 0.0f;
-// Set when the jump starts and reused by both halves, so the descent cannot
-// drift from the ascent even if the head moves under him mid-flight.
-static float     s_launchX = 0.0f, s_landX = 0.0f, s_groundY = 0.0f;
-static float     s_apexY   = 0.0f, s_tHalf = 0.0f;
-// Where he actually was when he stepped off, which is not where he landed:
-// he rides the bob while perched, so the drop starts from wherever the head
-// happened to be at that instant.
-static float     s_dropX   = 0.0f, s_dropY = 0.0f;
+static void vaporGone();
 
 // ---- the other one ------------------------------------------------------
 // THE YETI, off the ski hill. He is drawn at the size the hill draws him --
@@ -740,8 +697,14 @@ static void clipDraw(TFT_eSPI& t, int x, int y, uint32_t now, ClipFace face) {
     if (face == ClipFace::SMUG) wig = (int)lroundf(sinf((float)now / 220.0f) * 2.0f);
     const bool surprised = face == ClipFace::SURPRISED;
 
-    memset(s_cGrid, 0, sizeof s_cGrid);
-    for (uint8_t pass = 0; pass < 3; pass++) clipPath(wig, surprised, pass);
+    // The wire is the same until it bends, so the grid is kept and laid out
+    // again only then: it is most of what he costs, and he mostly stands still.
+    static float s_was = 0.0f; static int8_t s_wasWig = 0; static bool s_wasUp = false;   // 0: nothing laid yet
+    if (s_was != s_cSq || s_wasWig != wig || s_wasUp != surprised) {
+        s_was = s_cSq; s_wasWig = (int8_t)wig; s_wasUp = surprised;
+        memset(s_cGrid, 0, sizeof s_cGrid);
+        for (uint8_t pass = 0; pass < 3; pass++) clipPath(wig, surprised, pass);
+    }
 
     // A shadow to stand on, then the wire a run at a time.
     Theme::dimRegion(t, x + 1, y + 42, 22, 2, 128);
@@ -942,7 +905,7 @@ static void clippyTick(TFT_eSPI& t, uint32_t now, int screenW, int floorY) {
     if (const char* intro = Squachy::takeClippyIntro()) {
         clipSay(intro, now, false);
         s_cAnswered = true;
-        Theme::showToast("C1iPPY", "your new pet. Settings > Pet", Theme::CYAN, 3500);
+        if (!Settings::serious()) Theme::showToast("C1iPPY", "your new pet. " PET_WHERE, Theme::CYAN, 3500);
         s_cNextTip = now + 60000;
     }
     if (!s_cNextTip) s_cNextTip = now + 6000;
@@ -1166,9 +1129,7 @@ void reset() {
     toasterReset();
     meatyReset();
     jailReset();
-    s_phase  = Phase::AWAY;
-    s_x      = -100.0f;
-    s_nextAt = 0;
+    vaporGone();
     s_yPhase = YPhase::AWAY;
     s_yX     = -100.0f;
     s_yNextAt = 0;
@@ -1213,6 +1174,9 @@ static void bubbleIn(TFT_eSPI& t, int x, int y, int screenW, const char* s) {
     if (s_balloonBold) { t.setCursor(x + 5, y + 3); t.print(s); }
 }
 
+#include "pet_vapor.inc"
+static void vaporGone() { s_phase = Phase::AWAY; s_x = -100.0f; s_vX = -100; s_nextAt = 0; s_stairUp = 0; s_stairGone = 0; s_line = nullptr; }
+
 // One visit: in from the left, a beat standing beside Squachy, and out the
 // other side. Everything hangs off his footprint the way the lil guy's does.
 static void yetiTick(TFT_eSPI& t, uint32_t now, int screenW, int cx, int halfW, int bot) {
@@ -1221,7 +1185,7 @@ static void yetiTick(TFT_eSPI& t, uint32_t now, int screenW, int cx, int halfW, 
     switch (s_yPhase) {
     case YPhase::AWAY: {
         if (!s_yNextAt) s_yNextAt = now + 9000u;
-        if (now < s_yNextAt) return;
+        if (pending(now, s_yNextAt)) return;
         // What kind of visit this is gets decided before he sets off, so the
         // walk-on already knows where it is going.
         const uint8_t pick = (uint8_t)random(0, 100);
@@ -1352,32 +1316,32 @@ void tick(TFT_eSPI& t, uint32_t now, int screenW, int bandTop, int bandBottom) {
     // Serving time: the pet is in custody, and the ball is out instead. Or
     // he IS the pet, by choice, which is its own kind of sentence.
     if (ballOut(now)) {
-        s_phase = Phase::AWAY; s_yPhase = YPhase::AWAY; s_cX = -100; s_tX = -100; s_mX = -100;
+        vaporGone(); s_yPhase = YPhase::AWAY; s_cX = -100; s_tX = -100; s_mX = -100;
         jailTick(t, now, screenW);
         return;
     }
     s_jX = -100;
     const Squachy::PetId which = Squachy::petChoice();
     if (which == Squachy::PetId::CLIPPY) {
-        s_phase = Phase::AWAY; s_yPhase = YPhase::AWAY; s_tX = -100; s_mX = -100;
+        vaporGone(); s_yPhase = YPhase::AWAY; s_tX = -100; s_mX = -100;
         if (Squachy::clippyUnlocked()) clippyTick(t, now, screenW, bandBottom);
         return;
     }
     s_cX = -100;
     if (which == Squachy::PetId::TOASTER) {
-        s_phase = Phase::AWAY; s_yPhase = YPhase::AWAY; s_mX = -100;
+        vaporGone(); s_yPhase = YPhase::AWAY; s_mX = -100;
         if (Squachy::toasterUnlocked()) toasterTick(t, now, screenW, bandBottom);
         return;
     }
     s_tX = -100;
     if (which == Squachy::PetId::MEATY) {
-        s_phase = Phase::AWAY; s_yPhase = YPhase::AWAY;
+        vaporGone(); s_yPhase = YPhase::AWAY;
         if (Squachy::meatyUnlocked()) meatyTick(t, now, screenW, bandBottom);
         return;
     }
     s_mX = -100;
     if (which == Squachy::PetId::MOTHMAN) {
-        s_phase = Phase::AWAY;
+        vaporGone();
         s_yPhase = YPhase::AWAY;
         // A slow drift on two sines, a third of the way down the band; a
         // tap's swoop widens the side-to-side to a third of the screen.
@@ -1394,7 +1358,7 @@ void tick(TFT_eSPI& t, uint32_t now, int screenW, int bandTop, int bandBottom) {
         return;
     }
     if (!Squachy::petUnlocked() || which == Squachy::PetId::OFF) {
-        s_phase  = Phase::AWAY;
+        vaporGone();
         s_yPhase = YPhase::AWAY;
         return;
     }
@@ -1419,216 +1383,9 @@ void tick(TFT_eSPI& t, uint32_t now, int screenW, int bandTop, int bandBottom) {
     // all come along for free.
     int cx, halfW, top, bot;
     if (!zFootprint(cx, halfW, top, bot)) return;
-    bot = bandBottom;     // the pets' own line, not Squachy's feet
 
-    // Not while he is being carried or is dangling from something. A pet
-    // perching on a head that is itself flying through the air reads as a
-    // bug rather than as a joke.
-    // Picked up mid-visit: the lil guy leaves rather than vanishing. On the
-    // ground he runs off; on (or over) Squachy's head he drops straight down
-    // first, under the same gravity as any other landing. Nothing new starts
-    // while Squachy is in the air.
-    if (Squachy::isHeld()) {
-        if (s_phase == Phase::AWAY) return;
-        if (s_phase == Phase::RUN_IN || s_phase == Phase::HECKLE) { s_phase = Phase::RUN_OUT; s_at = now; }
-        else if (s_phase == Phase::UP || s_phase == Phase::PERCH) {
-            const float groundY = (float)(bot - SPR);
-            s_dropX = s_x; s_dropY = s_y; s_landX = s_x; s_groundY = groundY;
-            const float dh = groundY - s_dropY;
-            s_tHalf = (dh > 1.0f) ? sqrtf(2.0f * dh / G) : 1.0f;
-            s_phase = Phase::DOWN; s_at = now;
-        }
-    }
-
-    // lastFootprint() gives the floor and the width, but NOT the head: its
-    // `top` is a generous, un-bobbed hit box sitting twenty scaled units
-    // above his crest, and perching on that launched him off the screen.
-    // crownY() is the head as actually drawn this frame, which is also what
-    // makes riding the bob free.
-    (void)top;
-    const float ground = (float)(bot - SPR);                       // feet on the floor
-    const float crown  = (float)zCrownY();                 // top of his head
-    // Feet exactly on the crown. No fudge needed now that this is the real
-    // drawn head rather than a hit box: his crest spikes rise either side.
-    // Feet a little INTO the fur, not balanced on the skull line.
-    //
-    // crownY() is the top of the head BOX. Squachy's cowlick rises another
-    // seven of his units above that, which at his current size is about
-    // twenty pixels -- so standing exactly on the crown put the pet in a
-    // trough with the tufts either side of him, looking like he had fallen
-    // in rather than climbed up. Sinking him three of Squachy's units puts
-    // his boots in the fur with the cowlick beside his shoulders.
-    //
-    // Three of SQUACHY's units, not three pixels: halfW is 24 of them, so
-    // this tracks him through every scale change and every costume that
-    // resizes him, the same way the rest of this file hangs off
-    // lastFootprint rather than off constants.
-    const float sqScale = (float)halfW / 24.0f;
-    float       headY   = crown + 3.0f * sqScale - (float)SPR;
-
-    // No clamp. There used to be one holding headY at 0 so he could not go
-    // above the band, and it was the whole bug: Squachy has grown enough
-    // that his crown sits about 26 rows down, a 40-tall pet could never
-    // reach it, and the clamp quietly parked the pet 14 rows inside his
-    // skull instead. Worse, it re-clamped every frame as Squachy bobbed, so
-    // the pet sank and rose independently of the head he was standing on --
-    // which is exactly the not-attached look.
-    //
-    // He is 30 tall now rather than 40 for the same reason. There is only
-    // so much sky above a character this size, and a sprite that cannot fit
-    // in it has to either shrink or be cropped. At 30 with the sink above he
-    // is fully on screen at rest and loses a few rows of hair at the top of
-    // a bounce, which is the same bargain Squachy's own tall hats take.
-
-    switch (s_phase) {
-    case Phase::AWAY: {
-        if (!s_nextAt) s_nextAt = now + 8000u;      // first appearance, after a beat
-        if (now < s_nextAt) return;
-        // Random side every time, so he is not a metronome.
-        s_fromLeft = (random(0, 2) == 0);
-        s_quip     = (uint8_t)random(0, QUIPS_N);
-        s_willPerch = (random(0, PERCH_ODDS) == 0);
-        s_x        = s_fromLeft ? -(float)SPR : (float)screenW;
-        s_y        = ground;
-        s_phase    = Phase::RUN_IN;
-        s_at       = now;
-        return;
-    }
-    case Phase::RUN_IN: {
-        // He runs to a launch point one sprite-width clear of Squachy, on
-        // whichever side he came from.
-        const float target = s_fromLeft ? (float)(cx - halfW - SPR)
-                                        : (float)(cx + halfW);
-        const float stepPx = RUN_PXMS * (float)(now - s_at);
-        s_x += s_fromLeft ? stepPx : -stepPx;
-        s_at = now;
-        s_y  = ground;
-        if ((s_fromLeft && s_x >= target) || (!s_fromLeft && s_x <= target)) {
-            // Settle onto the mark only if it is within this frame's stride.
-            // If Squachy jumped back past him (a crowd, a size change) he
-            // stops where he is rather than leaping backwards to it.
-            if (fabsf(s_x - target) <= stepPx + 1.0f) s_x = target;
-            // Most visits stop here and talk from the floor.
-            if (!s_willPerch) { s_phase = Phase::HECKLE; s_at = now; break; }
-            // Lock the flight in now. Apex height and half-time come out of
-            // G, so the two halves are the same parabola by construction.
-            s_launchX = s_x;
-            s_landX   = s_fromLeft ? (float)(cx + halfW) : (float)(cx - halfW - SPR);
-            s_groundY = ground;
-            s_apexY   = headY;
-            const float dh = s_groundY - s_apexY;
-            s_tHalf   = (dh > 1.0f) ? sqrtf(2.0f * dh / G) : 1.0f;
-            s_phase   = Phase::UP;
-            s_at      = now;
-        }
-        break;
-    }
-    case Phase::HECKLE: {
-        // Standing still beside him, on the ground he ran in on. He holds
-        // the same beat the perch does, so the line gets the same time to be
-        // read whichever way he delivered it.
-        s_y = ground;
-        if (now - s_at >= PERCH_MS) { s_phase = Phase::RUN_OUT; s_at = now; }
-        break;
-    }
-    case Phase::UP: {
-        const float k = (float)(now - s_at) / s_tHalf;   // 0 at launch, 1 at apex
-        if (k >= 1.0f) { s_x = (s_launchX + s_landX) * 0.5f; s_y = s_apexY;
-                         s_phase = Phase::PERCH; s_at = now; break; }
-        const float tt = k * s_tHalf;
-        // Straight kinematics: rise = v0*t - 0.5*G*t^2, with v0 set so the
-        // apex lands exactly on his head.
-        const float v0 = G * s_tHalf;
-        s_y = s_groundY - (v0 * tt - 0.5f * G * tt * tt);
-        s_x = s_launchX + (( (s_launchX + s_landX) * 0.5f) - s_launchX) * k;
-        break;
-    }
-    case Phase::PERCH: {
-        // Glued to the crown rather than frozen where he landed. headY and
-        // cx are recomputed from lastFootprint() every frame anyway, so
-        // riding the bob and the squash exactly costs nothing -- the values
-        // were being thrown away. Horizontal too: Squachy ambles, and
-        // following his bob but not his drift would leave the pet hovering
-        // beside his head, which is worse than not following at all.
-        s_x = (float)(cx - SPR / 2);
-        s_y = headY;
-        if (now - s_at >= PERCH_MS) {
-            // The drop starts from HERE, and the landing is worked out from
-            // where Squachy is now rather than where he was when the jump
-            // began. The fall time is re-derived from the same G, so "the
-            // same gravity he went up with" still holds -- only the height
-            // it is solving for has changed.
-            s_dropX = s_x;
-            s_dropY = s_y;
-            s_landX = s_fromLeft ? (float)(cx + halfW) : (float)(cx - halfW - SPR);
-            const float dh = ground - s_dropY;
-            s_tHalf = (dh > 1.0f) ? sqrtf(2.0f * dh / G) : 1.0f;
-            s_groundY = ground;
-            s_phase = Phase::DOWN;
-            s_at = now;
-        }
-        break;
-    }
-    case Phase::DOWN: {
-        // The same half-parabola, played the other way: from rest at the
-        // apex, falling under the same G for the same s_tHalf. Nothing here
-        // is tuned separately from the way up.
-        const float tt = (float)(now - s_at);
-        if (tt >= s_tHalf) { s_y = s_groundY; s_x = s_landX;
-                             s_phase = Phase::RUN_OUT; s_at = now; break; }
-        s_y = s_dropY + 0.5f * G * tt * tt;
-        s_x = s_dropX + (s_landX - s_dropX) * (tt / s_tHalf);
-        break;
-    }
-    case Phase::RUN_OUT: {
-        s_x += (s_fromLeft ? RUN_PXMS : -RUN_PXMS) * (float)(now - s_at);
-        s_at = now;
-        s_y  = ground;
-        if (s_x > (float)screenW + 4.0f || s_x < -(float)SPR - 4.0f) {
-            s_phase  = Phase::AWAY;
-            // 45 to 90 seconds. The behaviour is the joke; the rarity is
-            // what keeps it one.
-            s_nextAt = now + 45000u + (uint32_t)random(0, 45000);
-        }
-        break;
-    }
-    }
-
-    if (s_phase == Phase::AWAY) return;
-    if (s_y + SPR > (float)bandBottom) s_y = (float)(bandBottom - SPR);
-
-    // He travels the same way for the whole visit -- in, up, over, down and
-    // out again -- so the facing is settled once, by the side he arrived
-    // from. Without this he ran in forwards and left backwards.
-    Theme::drawLilGuy(t, (int)s_x, (int)s_y + SPR, now, SCALE, !s_fromLeft);
-    // Beside him, not above. Perched on the crown he is already as high as
-    // the band goes, so a bubble over his head lands behind the title bar --
-    // which is where the whole joke went the first time. Level with him, and
-    // on whichever side has the room.
-    if (s_phase == Phase::PERCH || s_phase == Phase::HECKLE) {
-        t.setTextSize(1);
-        const int bw = t.textWidth(QUIPS[s_quip]) + 8;
-        const int bx = ((int)s_x + SPR + 4 + bw <= screenW - 2)
-                       ? (int)s_x + SPR + 4
-                       : (int)s_x - bw - 4;
-        // Beside him on the head, ABOVE him on the ground.
-        //
-        // Perched on the crown he is already as high as the band goes, so a
-        // bubble over his head lands behind the corner buttons -- which is
-        // where the whole joke went the first time this was wired up. Level
-        // with him is the only place that is always safe up there.
-        //
-        // On the floor the opposite is true: level with him puts the bubble
-        // straight through the SOMETHING'S NEARBY headline, which is drawn
-        // after the pet and would paint over the line he came to say. Above
-        // his head there is nothing but Squachy, and a speech bubble in
-        // front of him reads exactly as intended.
-        int by = (s_phase == Phase::PERCH) ? (int)s_y + 6
-                                           : (int)s_y - 18;
-        if (by < 22) by = 22;
-        (void)bandTop;
-        bubble(t, bx, by, screenW, QUIPS[s_quip]);
-    }
+    (void)top; (void)bot;
+    vaporTick(t, now, screenW, bandTop, bandBottom, cx, halfW);
 }
 
 // Whether tick() can draw anything at all this frame: the same early returns
@@ -1653,34 +1410,92 @@ bool anyOut(uint32_t now) {
 // on the home screen, once, at its own size, into a small scratch layer;
 // what it drew is then found, and set down on the show's frame at a whole
 // multiple, feet on (cx, by). A pet not yet earned stands in as a shadow.
-static TFT_eSprite* s_cam = nullptr;
 static const int CAM_W = 64, CAM_H = 64;
 static const uint16_t CAM_KEY = 0xF81F;
-void cameoFree() { if (s_cam) { s_cam->deleteSprite(); delete s_cam; s_cam = nullptr; } }
-static uint8_t s_shadeLook = 0; static uint16_t s_shadeRim = 0x7BBF;
-void setShadowLook(uint8_t look, uint16_t rim) { s_shadeLook = look; s_shadeRim = rim; }
-// A 565 colour turned down to f/256.
-// Two 565 colours: how far apart, in 8-bit steps summed.
-static inline int far565(uint16_t a, uint16_t b) {
-    return abs((int)((a >> 11) & 31) - (int)((b >> 11) & 31)) * 8 + abs((int)((a >> 5) & 63) - (int)((b >> 5) & 63)) * 4 + abs((int)(a & 31) - (int)(b & 31)) * 8;
-}
-static inline uint16_t dim565(uint16_t p, uint16_t f);
-// The colour most of a figure is: the back of it.
-uint16_t backColour(const uint16_t* cols, const uint16_t* counts, int n) { int b = 0; for (int i = 1; i < n; i++) if (counts[i] > counts[b]) b = i; return n ? cols[b] : 0; }
-static inline uint16_t dim565(uint16_t p, uint16_t f) {
-    const uint16_t r = (uint16_t)((((p >> 11) & 31) * f) >> 8), g = (uint16_t)((((p >> 5) & 63) * f) >> 8), b = (uint16_t)(((p & 31) * f) >> 8);
-    return (uint16_t)((r << 11) | (g << 5) | b);
-}
-bool drawCameo(TFT_eSPI& dst, uint8_t which, int cx, int by, int k, uint32_t now, bool talking, bool shadow, int* top, bool flip) {
-    if (!s_cam) {
-        s_cam = new TFT_eSprite(&dst);
-        if (!s_cam) return false;
-        s_cam->setColorDepth(8);   // 4 KB, not 8
-        if (!s_cam->createSprite(CAM_W, CAM_H)) { delete s_cam; s_cam = nullptr; return false; }
+#if SQW_WORD_RAM
+// The layer is 4 KB, and a CYD with a card in has under 5 KB free while the
+// show runs: a pet on screen took it to 460 bytes, and whatever asked for
+// memory next took the board down (soak board, 2026-12-21). A classic ESP32
+// has some instruction RAM left over that only whole words can be read from
+// or written to, so nothing else can use it; the layer lives there, four
+// 8-bit pixels to the word. volatile: the compiler must not turn a word
+// read into a byte read, which faults there.
+class CamLayer : public TFT_eSprite {
+    volatile uint32_t* _words = nullptr;
+    static uint8_t to8(uint32_t c) { return (uint8_t)((c & 0xE000) >> 8 | (c & 0x0700) >> 6 | (c & 0x0018) >> 3); }
+    void put(int i, uint8_t v) { const int sh = (i & 3) * 8; volatile uint32_t& w = _words[i >> 2]; w = (w & ~(0xFFu << sh)) | ((uint32_t)v << sh); }
+public:
+    explicit CamLayer(TFT_eSPI* t) : TFT_eSprite(t) {}
+    ~CamLayer() { drop(); }
+    bool inWords() const { return _words != nullptr; }
+    bool make() {
+        if (void* p = wordRam(CAM_W * CAM_H)) {
+            _words = (volatile uint32_t*)p;
+            _iwidth = _dwidth = _bitwidth = CAM_W; _iheight = _dheight = CAM_H;
+            _bpp = 8; _created = true;
+            setViewport(0, 0, CAM_W, CAM_H);
+            return true;
+        }
+        // Ordinary memory only while it leaves the board room to work.
+        if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < CAM_W * CAM_H + 4096) return false;
+        setColorDepth(8);
+        return createSprite(CAM_W, CAM_H) != nullptr;
     }
-    TFT_eSprite& c = *s_cam;
-    c.fillRect(0, 0, CAM_W, CAM_H, CAM_KEY);
-    const uint16_t key = c.readPixel(0, 0);   // the key as the 8-bit layer gives it back
+    void drop() {
+        if (!_words) { deleteSprite(); return; }
+        _created = false; heap_caps_free((void*)_words); _words = nullptr;
+    }
+    void drawPixel(int32_t x, int32_t y, uint32_t color) override {
+        if (!_words) { TFT_eSprite::drawPixel(x, y, color); return; }
+        if (x < 0 || y < 0 || x >= CAM_W || y >= CAM_H) return;
+        put(y * CAM_W + x, to8(color));
+    }
+    void fillRect(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t color) override {
+        if (!_words) { TFT_eSprite::fillRect(x, y, w, h, color); return; }
+        if (x < 0) { w += x; x = 0; }
+        if (y < 0) { h += y; y = 0; }
+        if (x + w > CAM_W) w = CAM_W - x;
+        if (y + h > CAM_H) h = CAM_H - y;
+        if (w < 1 || h < 1) return;
+        const uint8_t v = to8(color); const uint32_t v4 = v * 0x01010101u;
+        for (; h--; y++) {
+            int i = y * CAM_W + x; const int e = i + w;
+            while (i < e) { if (!(i & 3) && i + 4 <= e) { _words[i >> 2] = v4; i += 4; } else put(i++, v); }
+        }
+    }
+    void drawFastHLine(int32_t x, int32_t y, int32_t w, uint32_t color) override {
+        if (_words) fillRect(x, y, w, 1, color); else TFT_eSprite::drawFastHLine(x, y, w, color);
+    }
+    void drawFastVLine(int32_t x, int32_t y, int32_t h, uint32_t color) override {
+        if (_words) fillRect(x, y, 1, h, color); else TFT_eSprite::drawFastVLine(x, y, h, color);
+    }
+    // The wide lines (the Yeti's arms) go through a window, a pixel at a time.
+    // Off the layer the window is parked one row below it: written nowhere.
+    void pushColor(uint16_t color) override {
+        if (!_words) { TFT_eSprite::pushColor(color); return; }
+        drawPixel(_xptr, _yptr, color);
+        if (++_xptr > _xe) { _xptr = _xs; if (++_yptr > _ye) _yptr = _ys; }
+    }
+    uint16_t readPixel(int32_t x, int32_t y) override {
+        if (!_words) return TFT_eSprite::readPixel(x, y);
+        if (x < 0 || y < 0 || x >= CAM_W || y >= CAM_H) return 0xFFFF;
+        const int i = y * CAM_W + x;
+        const uint16_t c = (uint16_t)((_words[i >> 2] >> ((i & 3) * 8)) & 0xFF);
+        static const uint8_t BLUE[4] = { 0, 11, 21, 31 };
+        return c ? (uint16_t)((c & 0xE0) << 8 | (c & 0xC0) << 5 | (c & 0x1C) << 6 | (c & 0x1C) << 3 | BLUE[c & 3]) : 0;
+    }
+};
+#else
+class CamLayer : public TFT_eSprite {
+public:
+    explicit CamLayer(TFT_eSPI* t) : TFT_eSprite(t) {}
+    bool make() { setColorDepth(8); return createSprite(CAM_W, CAM_H) != nullptr; }   // 4 KB, not 8
+    void drop() { deleteSprite(); }
+};
+#endif
+static CamLayer* s_cam = nullptr;
+void cameoFree() { if (s_cam) { s_cam->drop(); delete s_cam; s_cam = nullptr; } }
+static bool drawPetInto(TFT_eSprite& c, uint8_t which, uint32_t now, bool talking) {
     const int mx = CAM_W / 2, fy = CAM_H - 3;
     switch ((Squachy::PetId)which) {
         case Squachy::PetId::SHAGGY:  Theme::drawLilGuy(c, mx - LILGUY_W * SCALE / 2, fy, now, SCALE, false); break;
@@ -1694,6 +1509,18 @@ bool drawCameo(TFT_eSPI& dst, uint8_t which, int cx, int by, int k, uint32_t now
         case Squachy::PetId::MOTHMAN: drawMothman(c, mx, fy - 22, 1, now, false); break;
         default: return false;
     }
+    return true;
+}
+bool drawCameo(TFT_eSPI& dst, uint8_t which, int cx, int by, int k, uint32_t now, bool talking, bool shadow, int* top, bool flip) {
+    if (!s_cam) {
+        s_cam = new (std::nothrow) CamLayer(&dst);
+        if (!s_cam) return false;
+        if (!s_cam->make()) { delete s_cam; s_cam = nullptr; return false; }
+    }
+    CamLayer& c = *s_cam;
+    c.fillRect(0, 0, CAM_W, CAM_H, CAM_KEY);
+    const uint16_t key = c.readPixel(0, 0);   // the key as the 8-bit layer gives it back
+    if (!drawPetInto(c, which, now, talking)) return false;
     // what it drew
     int x0 = CAM_W, x1 = -1, y0 = CAM_H, y1 = -1;
     for (int y = 0; y < CAM_H; y++) for (int x = 0; x < CAM_W; x++)
@@ -1701,36 +1528,10 @@ bool drawCameo(TFT_eSPI& dst, uint8_t which, int cx, int by, int k, uint32_t now
     if (x1 < 0) return false;
     const int ox = cx - ((x0 + x1 + 1) * k) / 2, oy = by - (y1 + 1) * k;
     if (top) *top = oy + y0 * k;
-    const int litTo = y0 + (y1 - y0) * 7 / 10;   // the screen's light falls on heads and shoulders
-    // From behind (look 5): what most of them is coloured, so a face turns
-    // into the back of a head; colours close to it (its shading) stay.
-    uint16_t body = 0;
-    if (shadow && s_shadeLook == 5) {
-        uint16_t cols[12], cnt[12]; int n = 0;
-        for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
-            const uint16_t p = c.readPixel(x, y); if (p == key) continue;
-            int i = 0; while (i < n && cols[i] != p) i++;
-            if (i == n) { if (n == 12) continue; cols[n] = p; cnt[n] = 0; n++; }
-            cnt[i]++;
-        }
-        body = backColour(cols, cnt, n);
-    }
     for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
         const uint16_t p = c.readPixel(x, y);
         if (p == key) continue;
-        uint16_t col = p;
-        if (shadow) {
-            const bool edge = y <= litTo && (x == 0 || c.readPixel(x - 1, y) == key || x + 1 >= CAM_W || c.readPixel(x + 1, y) == key || y == 0 || c.readPixel(x, y - 1) == key);
-            switch (s_shadeLook) {
-                case 1: { const uint16_t l = (uint16_t)(((p >> 11) & 31) * 2 + ((p >> 5) & 63) + (p & 31) * 2);   // 0..250
-                          col = l > 150 ? (uint16_t)0x6B75 : l > 70 ? (uint16_t)0x4A4A : (uint16_t)0x212A; /* slate, in steps the 8-bit screen has */ if (edge) col = s_shadeRim; break; }
-                case 2:  col = dim565(p, 92); break;
-                case 3:  col = edge ? s_shadeRim : (uint16_t)0x1084; break;
-                case 4:  col = edge ? s_shadeRim : dim565(p, 92); break;
-                case 5:  col = dim565(far565(p, body) < 120 ? p : body, 128); break;
-                default: col = 0x18C6; break;
-            }
-        }
+        const uint16_t col = shadow ? (uint16_t)0x18C6 : p;
         const int px = flip ? (x0 + x1 - x) : x;
         dst.fillRect(ox + px * k, oy + y * k, k, k, col);
     }

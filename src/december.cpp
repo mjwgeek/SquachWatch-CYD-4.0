@@ -4,7 +4,9 @@
 // a drift, three strands of lights) with the CLASSIC hat, and no blizzard.
 // Everything is worked out from the clock each frame, so it holds no memory
 // while it shows and none at all the rest of the year.
+#include "ui_cards.h"
 #include "december.h"
+#include "fast_sprite.h"
 
 #include <TFT_eSPI.h>
 #include <math.h>
@@ -13,6 +15,7 @@
 #include "clock.h"
 #include "detection.h"
 #include "settings.h"
+#include "squachy.h"
 #include "theme.h"
 
 namespace December {
@@ -37,17 +40,6 @@ const uint16_t FLAKE[3] = { 0xC69F, 0xE73F, 0xFFFF };
 // The desk clock's snow (theme.cpp, kind 2), over the whole screen, flakes
 // one to three pixels. `salt` gives the front layer flakes of its own.
 void snow(TFT_eSPI& t, uint32_t now, int w, int h, uint32_t salt) {
-#if defined(CYD40)
-    if (w <= 0 || h <= 0) return;
-    for (int i = 0; i < 24; ++i) {
-        const uint32_t hs = hsh32((uint32_t)(i + salt) * 40503U + 7U);
-        const int depth = i % 3;
-        const int fy = (int)((now / (uint32_t)(125 - depth * 35) + (hs >> 4)) % (uint32_t)(h + 4)) - 2;
-        const int fx = (int)((hs >> 12) % (uint32_t)w);
-        t.fillRect(fx, fy, depth + 1, depth + 1, FLAKE[depth]);
-    }
-#else
-
     if (w <= 0 || h <= 0) return;
     const int N = 30;
     for (int i = 0; i < N; i++) {
@@ -60,7 +52,6 @@ void snow(TFT_eSPI& t, uint32_t now, int w, int h, uint32_t salt) {
         if (fx < 0) fx += w; else if (fx >= w) fx -= w;
         t.fillRect(fx, fy, layer + 1, layer + 1, FLAKE[layer]);
     }
-#endif
 }
 
 // The flare: the bulb the advert count lands on lights white for a moment
@@ -68,29 +59,6 @@ void snow(TFT_eSPI& t, uint32_t now, int w, int h, uint32_t salt) {
 uint32_t s_advLast = 0, s_advAt = 0;
 
 void lights(TFT_eSPI& t, uint32_t now, int w, int top) {
-#if defined(CYD40)
-    static const DetectionType kinds[6] = { DetectionType::FLOCK, DetectionType::META, DetectionType::DRONE,
-        DetectionType::CAMERA, DetectionType::AIRTAG, DetectionType::RING };
-    const uint32_t adv = advertsSeen();
-    if (adv != s_advLast) { s_advLast = adv; s_advAt = now; }
-    const int span = w / 3;
-    for (int s = 0; s < 3; ++s) {
-        int px = s * span, py = top;
-        for (int i = 1; i <= 10; ++i) {
-            const int x = s * span + span * i / 10;
-            const int y = top + i * (10 - i) / 2;
-            t.drawLine(px, py, x, y, 0x1A45);
-            if (i < 10) {
-                const int k = s * 9 + i - 1;
-                const bool flare = now - s_advAt < 350 && (uint32_t)k == adv % 27U;
-                const bool on = (k + now / 200U) % 3U != 0;
-                t.fillRect(x - 1, y + 1, 3, 4, flare ? 0xFFFF : on ? Theme::colorFor(kinds[k % 6]) : 0x3986);
-            }
-            px = x; py = y;
-        }
-    }
-#else
-
     static const DetectionType KINDS[6] = {
         DetectionType::FLOCK, DetectionType::META, DetectionType::DRONE,
         DetectionType::CAMERA, DetectionType::AIRTAG, DetectionType::RING,
@@ -127,24 +95,15 @@ void lights(TFT_eSPI& t, uint32_t now, int w, int top) {
             px = x; py = y;
         }
     }
-#endif
 }
 
 // A drift along the floor, its height per column from two sine waves.
 void drift(TFT_eSPI& t, int w, int floorY) {
-#if defined(CYD40)
-    for (int x = 0; x < w; x += 4) {
-        const int h = 3 + (x / 4) % 5;
-        t.fillRect(x, floorY - h, 4, h, 0xF7BF);
-    }
-#else
-
     for (int x = 0; x < w; x += 2) {
         const int hgt = (int)lroundf(4.0f + 2.0f * sinf(x * 0.05f) + 1.5f * sinf(x * 0.13f + 1.0f));
         t.fillRect(x, floorY - hgt, 2, hgt, 0xF7BF);
         t.fillRect(x, floorY - hgt, 2, 1, 0xFFFF);
     }
-#endif
 }
 
 }  // namespace
@@ -187,38 +146,25 @@ void front(TFT_eSPI& t, uint32_t now, int w, int top, int floorY) {
 // swinging bobble, a white rolled brim. Inked like the outfits: every part
 // once in black a pixel out each way, then in its colour.
 void hat(TFT_eSPI& t, int cx, int hy, uint32_t now, float scale) {
-#if defined(CYD40)
-    const int u = (int)(scale * 16.0f);
-    const int tipX = cx + (19 * u / 16) + (int)((now / 300U) % 3U) - 1;
-    const int tipY = hy - 5 * u / 16;
-    t.fillTriangle(cx - 14*u/16, hy, cx + 13*u/16, hy, cx + 3*u/16, hy - 15*u/16, 0xD8A3);
-    t.fillTriangle(cx - u/16, hy - 12*u/16, cx + 7*u/16, hy - 14*u/16, tipX, tipY, 0xD8A3);
-    t.fillRoundRect(cx - 17*u/16, hy - 2*u/16, 34*u/16, 7*u/16, 2, 0xFFFF);
-    t.fillCircle(tipX, tipY, max(1, 3*u/16), 0xFFFF);
-#else
-
     auto S = [scale](int v) { return (int)(v * scale); };
     const uint16_t ink = 0x0000, red = 0xD8A3, redD = 0x9000, wh = 0xFFFF, grey = 0xB5B6;
     const float sw = sinf((float)now / 380.0f);
     const int dx = (int)(sw * (float)S(2)), dy = (int)(fabsf(sw) * (float)S(1));
     const int tx = cx + S(19) + dx, ty = hy - S(5) + dy;
-    static const int8_t O[5][2] = { {-1, 0}, {1, 0}, {0, -1}, {0, 1}, {0, 0} };
-    for (int i = 0; i < 5; i++) {
-        const int ox = O[i][0], oy = O[i][1];
-        const uint16_t c = i < 4 ? ink : red;
-        t.fillTriangle(cx - S(14) + ox, hy + oy, cx + S(13) + ox, hy + oy, cx + S(3) + ox, hy - S(15) + oy, c);
-        t.fillTriangle(cx - S(1) + ox, hy - S(12) + oy, cx + S(7) + ox, hy - S(14) + oy, tx + ox, ty + oy, c);
-    }
-    t.fillTriangle(cx - S(14), hy, cx - S(6), hy, cx + S(3), hy - S(15), redD);
+    // Each part once in ink, a pixel bigger all round, then in its own color.
+    // It was four ink copies a pixel out each way, which cost more than the
+    // head it sits on.
+    fillTri(t, cx - S(14) - 2, hy + 1, cx + S(13) + 2, hy + 1, cx + S(3), hy - S(15) - 1, ink);
+    fillTri(t, cx - S(1) - 1, hy - S(12), cx + S(7), hy - S(14) - 1, tx + 1, ty + 1, ink);
+    fillTri(t, cx - S(14), hy, cx + S(13), hy, cx + S(3), hy - S(15), red);
+    fillTri(t, cx - S(1), hy - S(12), cx + S(7), hy - S(14), tx, ty, red);
+    fillTri(t, cx - S(14), hy, cx - S(6), hy, cx + S(3), hy - S(15), redD);
     const int br = S(3) < 1 ? 1 : S(3);
-    for (int i = 0; i < 5; i++) {
-        const int ox = O[i][0], oy = O[i][1];
-        const uint16_t c = i < 4 ? ink : wh;
-        t.fillRoundRect(cx - S(17) + ox, hy - S(2) + oy, S(34), S(7), br, c);
-        t.fillCircle(tx + ox, ty + oy, br, c);
-    }
+    t.fillRoundRect(cx - S(17) - 1, hy - S(2) - 1, S(34) + 2, S(7) + 2, br + 1, ink);
+    t.fillCircle(tx, ty, br + 1, ink);
+    t.fillRoundRect(cx - S(17), hy - S(2), S(34), S(7), br, wh);
+    t.fillCircle(tx, ty, br, wh);
     t.fillRect(cx - S(16), hy + S(3), S(32), S(1) > 0 ? S(1) : 1, grey);
-#endif
 }
 
 // ---- the HOLIDAY MODE card -------------------------------------------------
@@ -246,7 +192,7 @@ uint16_t cardYear() {
 }  // namespace
 
 bool cardWanted(uint32_t now) {
-    return !Settings::boringMode() && Settings::seasonal() && active(now) &&
+    return !Settings::boringMode() && Settings::seasonal() && !Squachy::onboardingActive() && active(now) &&
            Settings::seasonAskedYear() != cardYear();
 }
 
@@ -257,10 +203,6 @@ void cardDraw(TFT_eSPI& t, uint32_t now) {
     t.fillRoundRect(x, y, cardW(), cardH(), 6, Theme::BG);
     t.drawRoundRect(x, y, cardW(), cardH(), 6, red);
     t.drawRoundRect(x + 1, y + 1, cardW() - 2, cardH() - 2, 5, green);
-#if defined(CYD40)
-    for (int i = 0; i < cardW() / 16; ++i)
-        t.fillRect(x + 8 + i * 16, y - 1, 3, 4, ((i + now / 250U) % 3U) ? green : red);
-#else
     // A strand of bulbs along the top edge, chasing like the ones outside.
     static const uint16_t BULB[4] = { 0xD8A3, 0x2E8A, 0xFEA0, 0x4D1F };
     const int n = cardW() / 16;
@@ -270,7 +212,6 @@ void cardDraw(TFT_eSPI& t, uint32_t now) {
         t.fillRect(bx, y - 2, 3, 1, 0x2945);
         t.fillRect(bx, y - 1, 3, 4, on ? BULB[i % 4] : 0x3986);
     }
-#endif
     t.setTextWrap(false);
     t.setTextSize(Theme::upSize(2));
     const char* head = "HOLIDAY MODE!";
@@ -319,7 +260,7 @@ void cardAnswer(bool keep) {
     if (keep) return;
     Settings::setSeasonal(false);
     if (s_force == 1) s_force = 0;      // a forced December goes too
-    Theme::showToast("HOLIDAY MODE OFF", "SETTINGS > APPEARANCE", 0xD8A3, 2500);
+    Theme::showToast("HOLIDAY MODE OFF", SQW_GRID ? "Back on: SCREEN > SEASONAL" : "Back on: APPEARANCE > SEASONAL", 0xD8A3, 2500);
 }
 
 }  // namespace December

@@ -28,6 +28,7 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include "cyd40_ota_tls.h"
 #include <Preferences.h>
 #include "panel_colors.h"
 #include <TFT_eSPI.h>
@@ -35,9 +36,14 @@
 #include <esp_partition.h>
 #include "ota_core.h"
 #include "updater_screen.h"
+#include "art_shelf.h"
 
 #ifndef OTA_WIFI_BASE
+#if defined(CYD40)
+#define OTA_WIFI_BASE "https://mjwgeek.github.io/SquachWatch-CYD-4.0/"
+#else
 #define OTA_WIFI_BASE "http://squachwatch.com/"
+#endif
 #endif
 #ifndef SERIAL_BAUD
 #define SERIAL_BAUD 115200
@@ -117,7 +123,8 @@ char     s_prefix[48] = "/";
 
 void parseBase() {
     const char* b = OTA_WIFI_BASE;
-    if (strncmp(b, "http://", 7) == 0) b += 7;
+    if (strncmp(b, "https://", 8) == 0) { b += 8; s_port = 443; }
+    else if (strncmp(b, "http://", 7) == 0) b += 7;
     const char* slash = strchr(b, '/');
     const char* end   = slash ? slash : b + strlen(b);
     const char* colon = (const char*)memchr(b, ':', (size_t)(end - b));
@@ -130,6 +137,10 @@ void parseBase() {
 }
 
 bool connectSite(WiFiClient& c) {
+#if defined(CYD40)
+    if (s_port != 443 || strcmp(s_host, "mjwgeek.github.io") != 0) return false;
+    return Cyd40OtaTls::connect(static_cast<WiFiClientSecure&>(c), s_host, s_port);
+#else
     IPAddress ip;
     if (ip.fromString(s_host) || WiFi.hostByName(s_host, ip)) {
         if (c.connect(ip, s_port, 8000)) return true;
@@ -138,6 +149,7 @@ bool connectSite(WiFiClient& c) {
     for (const auto& a : PAGES_IP)
         if (c.connect(IPAddress(a[0], a[1], a[2], a[3]), s_port, 4000)) return true;
     return false;
+#endif
 }
 
 bool readLine(WiFiClient& c, char* out, size_t cap, uint32_t timeoutMs) {
@@ -196,7 +208,14 @@ int32_t get(WiFiClient& c, const char* file) {
         if (code == 200 && !html && len > 0) return len;
         if (code >= 300 && code < 400 && loc[0]) {
             const char* p = loc;
+#if defined(CYD40)
+            // Restrict absolute redirects to the fork's HTTPS host.
+            static const char origin[] = "https://mjwgeek.github.io/";
+            if (strncasecmp(p, origin, sizeof origin - 1) == 0) p += sizeof origin - 2;
+            else if (*p != '/') return -1;
+#else
             if (strncasecmp(p, "http://", 7) == 0) { p = strchr(p + 7, '/'); if (!p) p = "/"; }
+#endif
             if (*p == '/') { snprintf(path, sizeof path, "%s", p); continue; }
         }
         Serial.printf("[upd] %s: HTTP %d%s\n", file, code, html ? ", a web page" : "");
@@ -258,7 +277,11 @@ Fail attempt(const Req& r, bool& wrote) {
     UpdScreen::set(Moment::DOWN);
     headline("DOWNLOADING", CYAN);
     detail(r.to[0] ? r.to : "the latest version");
+#if defined(CYD40)
+    WiFiClientSecure c;
+#else
     WiFiClient c;
+#endif
     char file[48];
 
     snprintf(file, sizeof file, "%s-firmware.sig", SQW_ENV);
@@ -275,6 +298,40 @@ Fail attempt(const Req& r, bool& wrote) {
     if (got != n) { WiFi.disconnect(true); return Fail::NO_SITE; }
 
     snprintf(file, sizeof file, "%s-firmware.bin", SQW_ENV);
+    static uint8_t buf[4096];
+
+    // Look before erasing. begin() wipes app0, so an image that finish()
+    // would refuse as a step backwards used to leave the board with nothing
+    // to go back to: stuck here until a USB reinstall. Read the download
+    // only as far as its version marker (about 15% in), hang up, and refuse
+    // an older one while the SquachWatch in app0 is still whole.
+    {
+        const int32_t psize = get(c, file);
+        if (psize <= 0) { c.stop(); WiFi.disconnect(true); return Fail::NO_SITE; }
+        OtaCore::peekReset();
+        uint32_t prx = 0, plast = millis();
+        bool found = false;
+        while (prx < (uint32_t)psize && !found) {
+            const int a = c.available();
+            if (a <= 0) {
+                if (!c.connected() || millis() - plast > 15000) break;
+                delay(5);
+                continue;
+            }
+            const int k = c.read(buf, a > (int)sizeof buf ? sizeof buf : (size_t)a);
+            if (k <= 0) continue;
+            found = OtaCore::peekFeed(buf, (size_t)k);
+            prx += (uint32_t)k;
+            plast = millis();
+        }
+        c.stop();
+        if (!found && prx < (uint32_t)psize) { WiFi.disconnect(true); return Fail::TIMEOUT; }
+        const Fail v = OtaCore::peekVerdict();
+        Serial.printf("[upd] looked first: \"%s\" after %lu KB, running %s\n",
+                      OtaCore::peekVersion(), (unsigned long)(prx / 1024), r.from);
+        if (v != Fail::NONE) { WiFi.disconnect(true); return v; }
+    }
+
     const int32_t size = get(c, file);
     if (size <= 0) { c.stop(); WiFi.disconnect(true); return Fail::NO_SITE; }
     Fail f = OtaCore::begin((uint32_t)size, sig, (uint8_t)n);
@@ -282,7 +339,6 @@ Fail attempt(const Req& r, bool& wrote) {
     wrote = true;
     Serial.printf("[upd] %ld bytes into app0\n", (long)size);
 
-    static uint8_t buf[4096];
     uint32_t rx = 0, last = millis(), drawn = 0;
     const uint32_t t0dl = millis();
     bar(0, (uint32_t)size);
@@ -369,6 +425,9 @@ void applyPanelColours() {
 
 void setup() {
     Serial.begin(SERIAL_BAUD);
+    // Carried for SquachWatch, which reads it out of this program's flash.
+    // Naming it here also keeps the linker from dropping it.
+    Serial.printf("[upd] the shelf: %.8s, %lu bytes\n", (const char*)Shelf::g_base, (unsigned long)Shelf::SIZE);
     delay(30);
     Serial.printf("\n[upd] SquachWatch updater %s for %s\n", FIRMWARE_VERSION, SQW_ENV);
     tft.init();
@@ -429,8 +488,9 @@ void setup() {
         Serial.printf("[upd] attempt %u: %s\n", (unsigned)(round + 1), OtaCore::failWords(f));
 
         // Nothing written and nothing installed before: the old version is
-        // still there. Give it back after two tries, with the reason.
-        if (!wrote && !done && round >= 1) {
+        // still there. Give it back after two tries, with the reason -- at
+        // once for an older image, which another try won't change.
+        if (!wrote && !done && (round >= 1 || f == Fail::TOO_OLD)) {
             Preferences p;
             if (p.begin(NS, false)) { p.putString("res", shortWhy(f)); p.end(); }
             if (startApp(shortWhy(f))) return;

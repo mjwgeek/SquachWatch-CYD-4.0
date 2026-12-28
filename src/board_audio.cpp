@@ -67,7 +67,7 @@ void toneStop() {
 static uint8_t volumeSwing() {
 #if defined(CYD40)
     static const uint8_t SWING[] = { 18, 34, 58, 92 };  // LOW..MAX
-    uint8_t ix = Settings::soundVolume();
+    uint8_t ix = Settings::cyd40Volume();
     if (ix > 3) ix = 1;
     return SWING[ix];
 #else

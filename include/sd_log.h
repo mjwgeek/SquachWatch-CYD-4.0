@@ -11,9 +11,19 @@
 #include <Arduino.h>
 #include "state.h"
 
+// The plain CYD's card has a wire of its own (18/19/23) on the same SPI
+// engine as the screen (14/13/12). TFT_eSPI's initDMA() (the boot intro's
+// fast push) routes that engine's MISO back to the screen's pin 12, and the
+// card goes deaf: "Select Failed" from then on, every read and write
+// (2026-12-18). This puts MISO back on the card's pin; a no-op elsewhere.
+void sdBusRestore();
+
 class SdLog {
 public:
-    bool begin();              // returns true if card mounted
+    // returns true if card mounted. early: only that, before anything else is
+    // up (sd_save.cpp); end() lets it go again and begin() starts over.
+    bool begin(bool early = false);
+    void end();
     bool ready() const { return _ready; }
     void logEvent(const Detection& d);
     void tick();               // flush / housekeeping (called from loop)

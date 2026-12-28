@@ -60,7 +60,7 @@ BOARDS = {
     # Freenove ESP32-S3 Display 2.8in (Amazon B0FSQF6FKN): ESP32-S3R8, 16 MB
     # flash, ILI9341, FT6336 capacitive touch, native USB with its MAC as the
     # serial number. greasy-electronics' BETA build, first run here 2026-10-09.
-    "28:84:85:42:ef:28": ("freenove-s3", "Freenove ESP32-S3 Display 2.8in (FNK0104B), native USB"),
+    "28:84:85:42:ef:28": ("freenove-s3-40mhz", "Freenove ESP32-S3 Display 2.8in (FNK0104B), native USB; 40 MHz like the flasher (it flickered at 80, 2026-12-18)"),
     "cc:68:c7:8e:7a:d0": ("freenove-s3", "Freenove ESP32-S3 Display 2.8in (FNK0104B), the second one, for the GPS build (2026-11-29)"),
     # Freenove ESP32-S3 Display 3.5in (FNK0104N, Amazon's 3.5in of the same
     # line): ST77922 over QSPI, touch in the panel chip. Bring-up began
@@ -161,6 +161,31 @@ def next_twins():
     return out
 
 
+def flash_c5_updater(port, env):
+    """The 8 MB C5 boards' updater layout (partitions_updater_8mb.csv): both
+    programs, built by the C5's own toolchain and written with its esptool."""
+    core = os.path.join(os.path.expanduser("~"), ".pioarduino")
+    pio  = os.path.join(core, "penv", "Scripts", "pio.exe")
+    if not os.path.exists(pio):
+        sys.exit("the C5 builds from %s; make that venv first (pip install pioarduino)" % pio)
+    e = {k: v for k, v in os.environ.items() if k != "MSYSTEM"}   # see main(): its installer refuses an MSys shell
+    e["PLATFORMIO_CORE_DIR"] = core
+    e["PYTHONIOENCODING"] = "utf-8"
+    updir = os.path.join(ROOT, ".pio", "updater")
+    for what, extra in (("build", {}), ("updater build", {"SQW_UPDATER": "1", "PLATFORMIO_BUILD_DIR": updir})):
+        if subprocess.run([pio, "run", "-e", env], cwd=ROOT, env=dict(e, **extra)).returncode != 0:
+            sys.exit(what + " failed")
+    build = os.path.join(ROOT, ".pio", "build", env)
+    boot_app0 = os.path.join(core, "packages", "framework-arduinoespressif32", "tools", "partitions", "boot_app0.bin")
+    return subprocess.run([sys.executable, "-m", "esptool", "--chip", "esp32c5", "--port", port, "--baud", "460800",
+                           "--before", "default-reset", "--after", "hard-reset", "write-flash", "-z",
+                           "0x2000", os.path.join(build, "bootloader.bin"),
+                           "0x8000", os.path.join(build, "partitions.bin"),
+                           "0xe000", boot_app0,
+                           "0x10000", os.path.join(updir, env, "firmware.bin"),
+                           "0x190000", os.path.join(build, "firmware.bin")], cwd=ROOT, env=e).returncode
+
+
 def flash_next(port, twin):
     """Build the twin and its updater, and write the whole updater layout."""
     r = subprocess.run([PIO, "run", "-e", twin], cwd=ROOT)
@@ -220,6 +245,8 @@ def main():
         return
     if twin:
         sys.exit(flash_next(port, twin))
+    if env in ("marauder-v8", "zlx-esp32-2"):
+        sys.exit(flash_c5_updater(port, build_env))
     if env == "twatch-s3":
         # Native USB: PlatformIO's bundled esptool 4.5 loses the link when its
         # stub changes speed, and fails "Unable to verify flash chip" even
@@ -238,7 +265,7 @@ def main():
                             "0x8000", os.path.join(build, "partitions.bin"),
                             "0xe000", boot_app0,
                             "0x10000", os.path.join(build, "firmware.bin")], cwd=ROOT)
-    elif env in ("nm-cyd-c5", "marauder-v8", "tab5"):
+    elif env in ("nm-cyd-c5", "tab5"):
         # The C5's toolchain (pioarduino) installs its own core into whatever
         # penv runs it, and run from the shared one it broke `pio` for every
         # board (2026-10-02). It lives in a core dir of its own, and its
