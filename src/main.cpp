@@ -5582,6 +5582,43 @@ static void enterUpdate() {
     uiUpdateInit(*canvas);
 }
 
+#if SQW_MOVE
+// The stepping stone (the old classic layout, ota_move.h): the first time it
+// confirms after an install, the update screen opens on its own at MOVE +
+// UPDATE, so a board moves to the roomier layout in the same sitting instead
+// of on the next visit. The owner still taps MOVE + UPDATE (the warning).
+// No saved WiFi, no updater on the site, or no WiFi at all: back to work.
+static struct { bool active = false, connected = false; uint32_t failAt = 0; } s_moveOffer;
+static void moveOfferStart() {
+    if (!OtaMove::can() || !OtaWifi::hasSaved() || Security::locked() || state == AppState::UPDATE) return;
+    enterUpdate();
+    if (!beginWifiUpdate()) { enterClear(); return; }
+    s_moveOffer = {};
+    s_moveOffer.active = true;
+    Serial.println("[move] the stepping stone is in: opening MOVE + UPDATE");
+}
+static void moveOfferTick(uint32_t now) {
+    if (!s_moveOffer.active) return;
+    const OtaWifi::State ws = OtaWifi::state();
+    if (ws == OtaWifi::State::PICK && !s_moveOffer.connected) {
+        s_moveOffer.connected = true;
+        OtaWifi::connectSaved();
+    } else if (ws == OtaWifi::State::READY) {
+        s_moveOffer.active = false;   // READY with the move: the screen stays up for the tap
+        if (!OtaWifi::moving()) { Serial.println("[move] the site has no updater: back to work"); if (!OtaWifi::end()) { engine.stopUpdateRadio(); enterClear(); } }
+    } else if (ws == OtaWifi::State::FAILED) {
+        if (!s_moveOffer.failAt) s_moveOffer.failAt = now;
+        else if (now - s_moveOffer.failAt > 60000) {
+            s_moveOffer.active = false;
+            if (!OtaWifi::end()) { engine.stopUpdateRadio(); enterClear(); }
+            else uiUpdateInit(*canvas);
+        }
+    } else if (ws == OtaWifi::State::OFF && !OtaCore::restartPending()) {
+        s_moveOffer.active = false;   // somebody tapped CANCEL
+    }
+}
+#endif
+
 #if SQUACH_MESH
 // ---- the squad update -----------------------------------------------------
 // A nudge heard on the mesh waits here until the main screen is showing,
@@ -5714,43 +5751,6 @@ static void startNudgedUpdate() {
     Serial.printf("[nudge] updating on %s's word, network %s\n", s_nudge.from,
                   OtaWifi::hasSaved() ? "saved" : "shared");
 }
-
-#if SQW_MOVE
-// The stepping stone (the old classic layout, ota_move.h): the first time it
-// confirms after an install, the update screen opens on its own at MOVE +
-// UPDATE, so a board moves to the roomier layout in the same sitting instead
-// of on the next visit. The owner still taps MOVE + UPDATE (the warning).
-// No saved WiFi, no updater on the site, or no WiFi at all: back to work.
-static struct { bool active = false, connected = false; uint32_t failAt = 0; } s_moveOffer;
-static void moveOfferStart() {
-    if (!OtaMove::can() || !OtaWifi::hasSaved() || Security::locked() || state == AppState::UPDATE) return;
-    enterUpdate();
-    if (!beginWifiUpdate()) { enterClear(); return; }
-    s_moveOffer = {};
-    s_moveOffer.active = true;
-    Serial.println("[move] the stepping stone is in: opening MOVE + UPDATE");
-}
-static void moveOfferTick(uint32_t now) {
-    if (!s_moveOffer.active) return;
-    const OtaWifi::State ws = OtaWifi::state();
-    if (ws == OtaWifi::State::PICK && !s_moveOffer.connected) {
-        s_moveOffer.connected = true;
-        OtaWifi::connectSaved();
-    } else if (ws == OtaWifi::State::READY) {
-        s_moveOffer.active = false;   // READY with the move: the screen stays up for the tap
-        if (!OtaWifi::moving()) { Serial.println("[move] the site has no updater: back to work"); if (!OtaWifi::end()) { engine.stopUpdateRadio(); enterClear(); } }
-    } else if (ws == OtaWifi::State::FAILED) {
-        if (!s_moveOffer.failAt) s_moveOffer.failAt = now;
-        else if (now - s_moveOffer.failAt > 60000) {
-            s_moveOffer.active = false;
-            if (!OtaWifi::end()) { engine.stopUpdateRadio(); enterClear(); }
-            else uiUpdateInit(*canvas);
-        }
-    } else if (ws == OtaWifi::State::OFF && !OtaCore::restartPending()) {
-        s_moveOffer.active = false;   // somebody tapped CANCEL
-    }
-}
-#endif
 
 // The taps the manual flow would make, made by the tick instead.
 static void autoUpdateTick(uint32_t now) {
