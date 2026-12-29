@@ -1,5 +1,5 @@
 diff --cc README.md
-index 7d7fcdd,963b93f..0000000
+index 7d7fcdd,eee3a13..0000000
 --- a/README.md
 +++ b/README.md
 @@@ -201,14 -275,29 +201,28 @@@ older that can't reach the site needs o
@@ -38,7 +38,7 @@ index 7d7fcdd,963b93f..0000000
 + **WIFI NETWORKS** under Settings > WIFI is where the board keeps the networks it
 + knows: up to six, with USED FIRST on the one it tries first. Tap another and
 + press USE to make it that one. ADD picks one from
-++>>>>>>> 4cd01d12106d1305633897829c0636be422787d5
+++>>>>>>> 40214a7c5f4a720bfd57767ef950e66a066b2d9b
   a scan and takes the password on the board's keyboard; it is not checked by
   joining, since joining means giving Bluetooth up until a restart, but at the
   next boot check, and each row then says how that went: joined, wrong
@@ -59,7 +59,7 @@ index 7d7fcdd,963b93f..0000000
 +    hours still count. The lights never swap faster than twice a second.
 +    Flock cameras, plate readers and gunshot sensors get the ordinary card:
 +    they hang on poles, and no officer has to be near one.
-++>>>>>>> 4cd01d12106d1305633897829c0636be422787d5
+++>>>>>>> 40214a7c5f4a720bfd57767ef950e66a066b2d9b
   
   If a microSD card is present, every detection is also appended to
  -`squachwatch-YYYYMMDD.log`, one file per day (`squachwatch-nodate.log` until
@@ -122,7 +122,7 @@ index 7d7fcdd,963b93f..0000000
 + it: by default a catch shows as a small card by the buttons instead of the
 + full ALERT (tap it for the full card; DESK ALERT below changes that), and a
 + squad message stands where Squachy
-++>>>>>>> 4cd01d12106d1305633897829c0636be422787d5
+++>>>>>>> 40214a7c5f4a720bfd57767ef950e66a066b2d9b
   stands, as a polaroid of the sender's Squachy with his name in the margin,
   the message on a note beside it and the time it came, until you tap it.
   The power saver never dims this screen.
@@ -244,11 +244,30 @@ index 7d7fcdd,963b93f..0000000
 + [move to the new layout](#more-room-on-the-classic-boards-v1540); once the
 + board is on the new layout, MODE finds it.
 + 
-++>>>>>>> 4cd01d12106d1305633897829c0636be422787d5
+++>>>>>>> 40214a7c5f4a720bfd57767ef950e66a066b2d9b
   ### Human sensing
   
   <p align="center">
-@@@ -740,29 -1115,63 +890,65 @@@ one board by hand, then UPDATE SQUAD fr
+@@@ -484,10 -789,11 +634,18 @@@ the screen
+  | **ALERT FILTER** | Settings: ALL, MED+, HIGH ONLY | The lowest confidence allowed to take over the screen |
+  | **TYPE FILTER** | Settings | Whole detection types on or off. An off type is dropped, not logged. IBEACON and LISTENER start off; RECORDER starts on |
+  | **MY ALERTS** | Settings | Up to eight WiFi names of your own to alert on, each with an optional label for the alert card. Plain text catches names that start with it; `*` stands for anything and `?` for one character, so `veh*` catches `veh912` and `veh9??` catches `veh901`. Patterns need at least two fixed characters. A duress wipe clears the list |
+++<<<<<<< HEAD
+ +| **Watch list** | WATCH on the alert card, or hold a LOG row for its card, then WATCH | When that device turns up you get **LOCKED ON**: a radar scope with its signal and whether it is getting closer, which stays until you tap it. A watched device always gets through AUTO SNOOZE and spam floods. While one is set, Settings shows a **WATCHING** row with its name; tap it to stop watching |
+ +| **RING** | RING on a tracker's alert card, or hold its LOG row → RING IT | On the S3 and C5 boards, for an AirTag, Samsung, Google or Tile tracker: the board connects for a few seconds and asks it to play its sound, then says how it went (RINGING, NO ANSWER, NO SOUND or IT SAID NO). Trackers only beep for strangers while they are away from their owner's phone, so one sitting next to its owner will usually say no. The idea came from JBoHack and Hedge |
+ +| **HUNT MODE** | HUNT on the alert card (a tracker's card opened from LOG has it in SNOOZE's place, next to RING), or hold a LOG row or a SCAN result | A signal gauge to walk the device down. While a hunt runs, the HUNTING pill on the main screen takes you back to it; STOP HUNT ends it, and so does a tap on the **HUNTING** row in Settings. A phone changes its Bluetooth address every 15 minutes or so: hunting one picked from SCAN, the board notices when it goes quiet and a new one of its kind turns up, and asks whether to follow it |
+ +| **Phone labels** | SCAN → BLE | Devices that give no name are labelled from their broadcast when it says what they are: (iPhone?), (Android?), (Samsung?), (AirPods?), (Apple). Best guesses, hence the question marks. iPhones never broadcast their own name over Bluetooth |
+++=======
++ | **Watch list** | WATCH on the alert card, or tap a LOG row for its card, then WATCH | When that device turns up you get **LOCKED ON**: a radar scope with its signal and whether it is getting closer, which stays until you tap it. A watched device always gets through AUTO SNOOZE and spam floods. Settings → ALERTS → **WATCH LIST** holds up to eight: tap one for its last two weeks, HUNT, NAME, REMOVE, and whether to be told when it comes back, leaves or moves closer |
++ | **RING** | RING on a tracker's alert card, or tap its LOG row → RING IT | On the S3 and C5 boards, for an AirTag, Samsung, Google or Tile tracker: the board connects for a few seconds and asks it to play its sound, then says how it went (RINGING, NO ANSWER, NO SOUND or IT SAID NO). Trackers only beep for strangers while they are away from their owner's phone, so one sitting next to its owner will usually say no. The idea came from JBoHack and Hedge |
++ | **SAY HI** | SAY HI on a Pwnagotchi's alert card, or tap its LOG row | Puts a message on the Pwnagotchi's own screen: pick a ready-made one or type up to 24 characters. It sends for a minute, or until you tap STOP, and shows the face the Pwnagotchi is making meanwhile. What goes out is in the [FAQ](docs/FAQ.md#does-it-transmit-anything). Not on the Tab5, the CrowPanel P4 or the Cardputer Zero, and not in Serious Mode |
++ | **HUNT MODE** | HUNT on the alert card (a tracker's card opened from LOG has it in SNOOZE's place, next to RING), or tap a LOG row or a SCAN result | A game of hot and cold with the device. The gauge runs from ice blue (far) to red (in your hand) and says RIGHT HERE, CLOSE, NEARBY or FAR OFF with the signal in dBm; the edge of the screen glows the same colour and beats faster as you close in. The line on top says GETTING WARMER, GETTING COLDER or HOLDING STEADY, then QUIET or LOST with the seconds when the device stops talking. **YOUR TRAIL** is the last minute as footprints, with a flag where the signal was best and how long ago you stood there. **TURN** finds a direction without a compass: hold the board to your chest and turn right, once round, with the hand on the screen (8 seconds, up to 24 for a tag that rarely speaks). Your body blocks the signal behind you, so it can point at the loudest side, or say NOT SURE when there isn't one. The arrow counts from where you faced at the start, so go straight away: the board can't tell when you move. Get there and **FOUND IT!** shows your time, the signal from start to finish, how many turns it took and your best time; a tracker can be rung from there on boards with RING. While the screen is up the board stays on that device's WiFi channel, and the screen doesn't dim. Boards with a speaker (or the watch's buzzer) can **click**: faster and higher as you get closer; the little speaker in the title row (CLICKS on the smallest screens) turns it on and off. While a hunt runs, the HUNTING pill on the main screen takes you back to it; STOP HUNT ends it, and so does a tap on the **HUNTING** row in Settings. A phone changes its Bluetooth address every 15 minutes or so: hunting one picked from SCAN, the board notices when it goes quiet and a new one of its kind turns up, and asks whether to follow it |
++ | **Phone labels** | SCAN | Devices that give no name are labelled from their broadcast when it says what they are: (iPhone?), (Android?), (Samsung?), (AirPods?), (Apple). Best guesses, hence the question marks. iPhones never broadcast their own name over Bluetooth |
+++>>>>>>> 40214a7c5f4a720bfd57767ef950e66a066b2d9b
+  | **Spam floods** | Automatic | A storm of fake tags (piles of addresses heard for a moment and never again) gets one alert with a SPAM: N FAKE TAGS banner, then quiet logging until it dies down |
+  | **HEADS-UP** | Settings → SQUACHMESH | Serious catches from your squad's boards arrive as a banner; see [SquachMesh](#squachmesh) |
+  
+@@@ -740,29 -1115,63 +898,65 @@@ one board by hand, then UPDATE SQUAD fr
   
   None of this finds anything. All of it is why you leave him on.
   
@@ -296,7 +315,7 @@ index 7d7fcdd,963b93f..0000000
 + | **SHOW OFF** | Settings → TROPHIES | Every pose he knows, back to back, each one named |
 + | **REPLAY INTRO** | Settings → TROPHIES | Runs the first-boot walkthrough again, after asking |
 + | **RESET STATS** | Settings → SYSTEM | Clears every detection total, after asking. Outfits earned by count lock again; ones you found stay yours |
-++>>>>>>> 4cd01d12106d1305633897829c0636be422787d5
+++>>>>>>> 40214a7c5f4a720bfd57767ef950e66a066b2d9b
   | **Regulars** | Automatic | A device seen on three different days gets a name, on its LOG row and when he greets it |
  -| **TERMINAL MODE** | MODE → TERMINAL (Settings on the StickS3) | Swaps Squachy and the pets for a desktop of windows: a LOG you can sort by time, kind, device or signal (tap a heading, tap again to flip), the AIR graph, COUNTS by kind and the LATEST catch. Tap a picked line again, or LATEST, and its alert card opens; closing it goes back to the terminal. For when you just want a detector (it used to be BORING MODE) |
  -| **SERIOUS MODE** | MODE → SERIOUS MODE, Settings → TOOLS, or picked at first boot | The same detector with nobody in it: no Squachy, no jokes, big plain readouts in field, night red or daylight colors. MODE has the summary, the live log (TERMINAL MODE's, sorting and all) and the desk. **HOME SCREEN** under TOOLS picks which of the first two it starts on |
@@ -327,12 +346,35 @@ index 7d7fcdd,963b93f..0000000
 + catches: TINFOIL at 5, SHADOW at 15, PLUMBER BRO at 25, TALL BRO at 40, SPACE
 + at 60, BLUE BLUR at 100 and CAPTAIN at 150. The other twelve are hidden behind
 + things nobody tells you about, most of them on the background they belong
-++>>>>>>> 4cd01d12106d1305633897829c0636be422787d5
+++>>>>>>> 40214a7c5f4a720bfd57767ef950e66a066b2d9b
   to, and one of those is a punishment rather than a prize. Two of them are
   in the animation at the top of this page.
   
+@@@ -863,9 -1307,16 +1057,22 @@@ SquachWatch-CYD
+  - CHARGE MODE's battery gauge and voltage (PR #168): **MisterLotto**.
+  - LCDwiki ES3N28P build, and the silent-touch fix for the Freenove S3
+    builds (PR #178): **kevinelliott**.
+++<<<<<<< HEAD
+ +- AirTag manufacturer-data format: public Apple FindMy spec. The AirTag
+ +  payload check is ported from [nyanBOX](https://github.com/jbohack/nyanBOX)
+ +  by **jbohack** (MIT).
+++=======
++ - AirTag manufacturer-data format: public Apple FindMy spec. The first AirTag
++   payload check came from [nyanBOX](https://github.com/jbohack/nyanBOX)
++   by **jbohack** (MIT). Telling a tag from an iPhone by the status byte follows
++   [AirGuard](https://github.com/seemoo-lab/AirGuard) by **seemoo-lab**.
++ - SAY HI to a Pwnagotchi: the beacon it speaks is [pwngrid](https://github.com/evilsocket/pwngrid)'s,
++   by **evilsocket**, and greeting one from a small board is the idea of
++   [Palnagotchi](https://github.com/viniciusbo/m5-palnagotchi) by **viniciusbo**.
++ - RING, making a tracker play its sound: the idea came from **JBoHack**
++   and **Hedge**. The sound commands are the ones
++   [AirGuard](https://github.com/seemoo-lab/AirGuard) (seemoo-lab) documents.
+++>>>>>>> 40214a7c5f4a720bfd57767ef950e66a066b2d9b
+  - AWOK 2.4" board port (ESP32-Marauder V6.1 hardware): **bkbroiler**,
+    who did the actual pin-mapping and shared-bus touch-calibration work
+    that made this board possible.
 diff --cc src/main.cpp
-index 62e26fc,46f5089..0000000
+index 62e26fc,7227040..0000000
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@@ -5851,10 -5833,9 +5859,16 @@@ static void restoreFrameBuffer() 
@@ -348,7 +390,7 @@ index 62e26fc,46f5089..0000000
 +     bool back = frame.createSprite(tft.width(), tft.height());
 + #if defined(ESP32)
 +     if (!back) back = frame.createStretched(tft.width(), tft.height());
-++>>>>>>> 4cd01d12106d1305633897829c0636be422787d5
+++>>>>>>> 40214a7c5f4a720bfd57767ef950e66a066b2d9b
   #endif
   #if SQW_FRAME_FORCE_INTERNAL
       heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL);
@@ -389,7 +431,7 @@ index 510d813,d57cc18..0000000
 +   .help-box li{margin:0 0 8px;font-size:0.9rem;line-height:1.4}
 +   .help-box li strong{color:var(--cyan)}
 +   .wigle-panel{border:1px solid rgba(0,255,245,0.3);border-radius:8px;padding:10px 12px;margin-top:4px}
-++>>>>>>> 4cd01d12106d1305633897829c0636be422787d5
+++>>>>>>> 40214a7c5f4a720bfd57767ef950e66a066b2d9b
     .wigle-panel label{display:grid;gap:2px;font-family:'VT323', monospace;font-size:1rem;color:var(--vapor-blue);letter-spacing:.03em}
     .wigle-panel input[type=text],.wigle-panel input[type=password]{font-family:'VT323', monospace;font-size:1rem;background:rgba(0,0,0,0.35);color:var(--cyan);border:1px solid rgba(0,255,245,0.4);border-radius:5px;padding:4px 8px;min-width:0}
     .wigle-panel .wigle-check{display:flex;align-items:center;gap:8px}
@@ -406,7 +448,7 @@ index 510d813,d57cc18..0000000
 +       <a class="donate" href="https://ko-fi.com/squach" target="_blank" rel="noopener"><span class="heart" aria-hidden="true">&#9829;</span> IT'S FREE. BUY SQUACHY A COFFEE?</a>
 +     </div>
 + 
-++>>>>>>> 4cd01d12106d1305633897829c0636be422787d5
+++>>>>>>> 40214a7c5f4a720bfd57767ef950e66a066b2d9b
       <section class="step" id="step3Sec" aria-labelledby="step3">
         <h3 class="step-title" id="step3"><span class="step-num">3</span> AFTER INSTALLING</h3>
  -      <p class="tools-for" id="toolsFor"></p>
