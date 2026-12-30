@@ -1,6 +1,6 @@
 # CYD40 upstream sync: review required
 
-Blocked input: 4bef0810504437c9ffed7bfdc90c1a7c85bb5429 / 40214a7c5f4a720bfd57767ef950e66a066b2d9b
+Blocked input: 4bef0810504437c9ffed7bfdc90c1a7c85bb5429 / 62ab3e14276d72a8d144ead8b37a2c5a72e5dc1c
 
 Reason: Source merge conflicts
 
@@ -10,9 +10,11 @@ Resolve the listed paths in a staging branch, build both variants, verify OTA la
 Affected paths:
 ~~~
 README.md
+include/batt_log.h
 src/main.cpp
+src/ui_settings.cpp
 web-flasher/index.html
 ~~~
 
-Conflict report: https://github.com/mjwgeek/SquachWatch-CYD-4.0/actions/runs/52601569607
+Conflict report: https://github.com/mjwgeek/SquachWatch-CYD-4.0/actions/runs/52694184238
 The schedule retries when either input changes. Manual dispatch retries immediately.
