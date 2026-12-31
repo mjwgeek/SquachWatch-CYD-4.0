@@ -1,5 +1,5 @@
 diff --cc README.md
-index 7d7fcdd,aa971db..0000000
+index 7d7fcdd,5c59e4a..0000000
 --- a/README.md
 +++ b/README.md
 @@@ -48,7 -82,7 +48,11 @@@ SquachWatch scans for known Wi-Fi and B
@@ -10,21 +10,50 @@ index 7d7fcdd,aa971db..0000000
  +| `HACKER` | Flipper Zero, Pwnagotchi, WiFi Pineapple, ESP deauthers, wardrivers (WardriveESP, GhostESP, Piglet), a Biscuit | Flipper Zero's service UUIDs `0x3081`–`0x3083` and its name (not Flipper's company ID or OUI, which the BUSY Bar desk sign uses); the Pwnagotchi's own beacon payload; `Pineapple_` and `pwned` SSIDs |
 ++=======
 + | `HACKER` | Flipper Zero, Pwnagotchi, WiFi Pineapple, ESP deauthers, wardrivers (WardriveESP, GhostESP, Piglet), a Biscuit, a nyanBOX | Flipper Zero's service UUIDs `0x3081`–`0x3083` and its name (not Flipper's company ID or OUI, which the BUSY Bar desk sign uses); the Pwnagotchi's own beacon payload; the nyanBOX's own service ID; `Pineapple_` and `pwned` SSIDs; one radio using four or more network names in two minutes (karma) |
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
   | `LISTENER` | Smart speakers with microphones (Sonos, HomePod; Echo and Google speakers only while being set up) | 15 Sonos WiFi OUI, Sonos company ID `0x05A7` and UUID `0xFE07`, a HomePod's "Hey Siri" block, the `GoogleHome` setup hotspot — **off by default**, see below. PLAUD AI voice recorders (company ID `0x0FB2` + their OUI) have a **RECORDER** switch of their own, **on by default** |
   | `LORAWAN` | A LoRaWAN operator's network in range (a utility's meters, city sensors, The Things Network) | LoRa boards only, with LORA set to LORAWAN: the DevAddr prefix of a data frame, looked up in the LoRa Alliance NetID registry. One alert per operator, not per device |
   
-@@@ -106,10 -143,12 +110,17 @@@ whole firmware but has had fewer hours 
+@@@ -93,23 -125,30 +97,36 @@@ other Amazon or Google device, so it sh
+  Not sure which to buy? The **2.8" CYD** (ESP32-2432S028R) is about $15 and
+  is the board everything here is designed on: built-in 320×240 TFT,
+  resistive touch, a microSD slot and an RGB light, and nothing else to add.
+ -No GPS, no extra modules; the board is the whole device. Every board below
+ -is on the [web flasher](https://squachwatch.com/). BETA means it runs the
+ -whole firmware but has not passed the release check yet. A board loses
+ -BETA when all three are true: it has been on the flasher for at least two
+ -releases; someone has run the current release on the real board (it boots,
+ -touch or buttons work, it scans, and it stays up a full day without a
+ -crash); and no open bug report is about that board alone. The longer
+ -answer is in [docs/FAQ.md](docs/FAQ.md).
+ -
+ -| Board | Flasher | Worth knowing |
+ +No GPS, no extra modules; the board is the whole device. For this fork, the supported browser installation target is the **Hosyond 4.0-inch CYD40** at [our web flasher](https://mjwgeek.github.io/SquachWatch-CYD-4.0/). Other boards are documented from the upstream project, but are not offered by this fork's Chrome flasher. BETA means it runs the
+ +whole firmware but has had fewer hours on it. The longer answer is in
+ +[docs/FAQ.md](docs/FAQ.md).
+ +
+ +| Board | Upstream support | Worth knowing |
+  |---|---|---|
+++<<<<<<< HEAD
+ +| 4.0" Hosyond / LCDWiki CYD40 — E32R40T | **[Flash here](https://mjwgeek.github.io/SquachWatch-CYD-4.0/)** | ST7796S 320×480, XPT2046 touch; optional audio and battery monitor |
+ +| 2.8" CYD — ESP32-2432S028R | Upstream | Ships with an ST7789 or an ILI9341 screen depending on the batch, and the flasher has both. A solid white screen means try the other one |
+++=======
++ | 2.8" CYD — ESP32-2432S028R | Yes | Ships with an ST7789 or an ILI9341 screen depending on the batch, and the flasher has both. A solid white screen means try the other one. Plug a GPS module into P3 and it is found by itself, for positions and wardriving: [docs/PINOUT.md](docs/PINOUT.md#gps-module-on-a-cyd) |
++ | DIYmalls 2.8" — JC2432W328C (capacitive) | Yes | Uses the shared ST7789 `cyd` / `cyd-fast` firmware with runtime touchscreen detection. [Hardware guide](docs/DIYMALLS-28.md) |
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
+  | 3.2" capacitive — ESP32-2432S032C | Yes | IPS screen, capacitive touch |
+  | 3.2" resistive — Freenove FNK0103 | Yes | IPS screen |
   | RL Phantom 2.4" — ESP32-2432S024R | Yes | Status light on the front |
   | AWOK 2.4" — ESP32 Marauder v6.1 | Yes | |
-  | 3.5" resistive / capacitive — ESP32-3248S035R / C | Yes | |
 ++<<<<<<< HEAD
+ +| 3.5" resistive / capacitive — ESP32-3248S035R / C | Yes | |
  +| ESP32-32E 2.8" / 3.5" — E32R28T / E32R35T | Via another build | Takes the 2.8" CYD ILI9341 build and the 3.5" resistive one; type the code into the flasher's board finder. The 2.8" also has a build of its own that reads its battery: `pio run -e cyd-e32r28t -t upload` |
  +| Freenove ESP32-S3 2.8" — FNK0104B | Yes | Capacitive touch, SDMMC card slot, WS2812 light, battery connector. The flasher starts it on the 40 MHz screen build; tick 80 MHz under Advanced for a smoother picture, and untick it again if lines show. A GPS module on its UART port has its own row on the flasher's test list (?lab=1) for now, tested by imubergeek, also on 40 MHz by default. Pins in [docs/PINOUT.md](docs/PINOUT.md) |
 ++=======
-+ | ESP32-32E 2.8" / 3.5" — E32R28T / E32R35T | Via another build | Takes the 2.8" CYD ILI9341 build and the 3.5" resistive one; type the code into the flasher's board finder. For battery monitoring and speaker support on the 2.8" ILI9341, use the [cyd-e32r28t USB build](docs/BUILD.md#e32r28t). |
++ | 3.5" resistive / capacitive — ESP32-3248S035R / C | Yes | Finds a [GPS module](docs/PINOUT.md#gps-module-on-a-cyd) plugged into P3, as the 2.8" does |
++ | ESP32-32E 2.8" / 3.5" — E32R28T / E32R35T | Via another build | Takes the 2.8" CYD ILI9341 build and the 3.5" resistive one; type the code into the flasher's board finder. The 3.5" finds a [GPS module](docs/PINOUT.md#gps-module-on-a-cyd) on its I2C plug. For battery monitoring and speaker support on the 2.8" ILI9341, use the [cyd-e32r28t USB build](docs/BUILD.md#e32r28t). |
 + | Freenove ESP32-S3 2.8" — FNK0104B | Yes | Capacitive touch, SDMMC card slot, WS2812 light, battery connector. Runs its screen at 40 MHz, the flasher's default and the one to use. 80 MHz under Advanced is a little faster but flickers or tears on some of these panels. A GPS module on its UART port has its own row on the flasher's test list (?lab=1) for now, tested by imubergeek, also on 40 MHz by default. Pins in [docs/PINOUT.md](docs/PINOUT.md) |
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
   | Freenove ESP32-S3 4.0" — FNK0104S | BETA (build it yourself) | The 2.8"'s board with a 320×480 ST7796: `pio run -e freenove-s3-40 -t upload`. Not on the flasher yet |
   | Freenove ESP32-S3 3.5" — FNK0104N | BETA | The black 3.5": a 320×480 panel on its own QSPI driver, capacitive touch, SDMMC card slot, WS2812 light, battery connector. Big text, and pets at double size |
 + | Waveshare ESP32-S3-Touch-LCD-3.5 / -C | Community, test list (?lab=1) | 320×480 ST7796, FT6336 touch, AXP2101 battery gauge, RTC, speaker, SD. No LoRa or status light. Tested by Heerinks on a 3.5-C (display, touch, battery, SD card with the Theater HD pack, speaker); the RTC backup and the GPS build are untested. `pio run -e waveshare-s3-35 -t upload`. [docs/WAVESHARE-S3-35.md](docs/WAVESHARE-S3-35.md) |
@@ -32,37 +61,40 @@ index 7d7fcdd,aa971db..0000000
   | Elecrow CrowPanel Advance 7.0 | BETA | 800×480, drawn at 400×240 doubled on purpose. Has a buzzer, silent unless you switch it on. [docs/CROWPANEL7.md](docs/CROWPANEL7.md) |
   | RockBase NM-CYD-C5 | Yes | The 2.8" CYD's glass on an ESP32-C5, the first RISC-V chip here. Scans **5 GHz** too (WIFI BANDS in Settings). [docs/NM-CYD-C5.md](docs/NM-CYD-C5.md) |
   | Marauder V8 (justcallmekoko) | Yes | The ESP32-C5 Marauder: 2.8" screen, GPS for **wardriving** to the SD card (a WiGLE file), and a battery gauge. Scans 5 GHz too |
-@@@ -117,14 -156,22 +128,25 @@@
+@@@ -117,14 -156,23 +134,32 @@@
   | Waveshare ESP32-C5-Touch-LCD-2.8 | BETA | An ESP32-C5 with a 2.8" capacitive touchscreen and 32 MB flash. Scans 5 GHz too. Not yet on the flasher: `pio run -e waveshare-c5-28 -t upload`. [docs/WAVESHARE-C5-28.md](docs/WAVESHARE-C5-28.md) |
   | LilyGo T-Deck Plus | Yes | ESP32-S3 handheld: 2.8" screen, capacitive touch, a real keyboard that types into the message and password screens, speaker, GPS for **wardriving**, SD card, 2000 mAh battery, and **LoRa**: it listens to Meshtastic and MeshCore at once like the T-Watch, and can **send** to their public channels from the keyboard (off until you turn on LORA TX), with private messages too. The trackball moves a cursor through every screen and presses where it is; Backspace is BACK. LoRa details in [docs/LORA.md](docs/LORA.md#on-the-lilygo-t-deck-plus), pins in [docs/PINOUT.md](docs/PINOUT.md) |
   | MeowKit-S3 (the Kickstarter MeowKit) | Yes | ESP32-S3 handheld: 320×240 screen, capacitive touch, joystick and A/B buttons that drive the cursor (A presses, B is BACK), the power button for POCKET MODE, battery readout, SD card. On the web flasher: pick the CH340 port when the browser asks. Back its own firmware up first if you may want it back. [docs/MEOWKIT.md](docs/MEOWKIT.md) |
++ | M5Stack Tough | Community, test list (?lab=1) | 320×240 screen with capacitive touch, microSD, speaker. No status light and no BOOT button. Tested by electromechpro. `pio run -e m5tough` |
 + | M5Stack CoreS3 | Experimental | 320×240 capacitive touchscreen, PMIC-controlled brightness, 2.4 GHz WiFi, BLE, microSD, speaker alerts and battery gauge. Build with `pio run -e cores3`. Upload over USB-C with `pio run -e cores3 -t upload`. Optional M5Stack CardKB on red Port A (I²C): arrows move the highlight, Tab cycles targets, Enter selects, and Esc goes back. Type directly in name, message, WiFi and PIN fields. Optional NMEA GPS on blue Port C (module TX to GPIO18). Use the serial command GPS STATUS to check reception. |
   | Seeed Studio Wio Tracker L2 Pro (LCD) | BETA | 320×240 touch, Wi-Fi and BLE, GPS, microSD, speaker and SX1262. Tap the LoRa compose field to type a channel message or DM. [Board notes and build instructions](docs/WIO-TRACKER-L2-PRO.md) |
- -| M5Stack StickS3 | Yes | 1.14" screen, landscape, two buttons. A keychain: shake and knock poke Squachy, FOB MODE. [docs/SMALL-BOARDS.md](docs/SMALL-BOARDS.md) |
- -| M5Stack Cardputer ADV | Yes | Driven from its keyboard, with hotkeys. Not the original Cardputer. SD card, the XL mod EXT screen, and a Grove GPS for **wardriving**. [docs/SMALL-BOARDS.md](docs/SMALL-BOARDS.md) |
- -| LilyGo T-Watch S3 / S3 Plus | Yes | On your wrist, with a battery and a buzz. Listens to **LoRa**; the S3 Plus adds **GPS**. See [On the watch](#on-the-watch) |
- -| M5Stack Tab5 | Yes | 5" 1280×720 tablet on an ESP32-P4, whose radio is a separate ESP32-C6. WiFi and Bluetooth detection both work. On its first boot it offers a one-time update for the radio chip (about 15 seconds; keep it plugged in). Reads a microSD card (the HD movie pack), and Alley Cat is built in. No sound or battery yet. [docs/TAB5.md](docs/TAB5.md) |
+++<<<<<<< HEAD
  +| M5Stack StickS3 | BETA | 1.14" screen, landscape, two buttons. A keychain: shake and knock poke Squachy, FOB MODE. [docs/SMALL-BOARDS.md](docs/SMALL-BOARDS.md) |
  +| M5Stack Cardputer ADV | BETA | Driven from its keyboard, with hotkeys. Not the original Cardputer. SD card, the XL mod EXT screen, and a Grove GPS for **wardriving**. [docs/SMALL-BOARDS.md](docs/SMALL-BOARDS.md) |
  +| LilyGo T-Watch S3 / S3 Plus | BETA | On your wrist, with a battery and a buzz. Listens to **LoRa**; the S3 Plus adds **GPS**. See [On the watch](#on-the-watch) |
  +| M5Stack Tab5 | Test builds only (`?lab=1`) | 5" 1280×720 tablet on an ESP32-P4, whose radio is a separate ESP32-C6. WiFi and Bluetooth detection both work, but the C6 needs our firmware written first. No SD, sound or battery yet. [docs/TAB5.md](docs/TAB5.md) |
-  | Elecrow CrowPanel Advanced 10.1" ESP32-P4 | Community, test list (?lab=1) | 1024×600 touchscreen on an ESP32-P4 with an ESP32-C6 radio: the Tab5's build in a bigger frame. WiFi and Bluetooth detection both work. Tested by ak-rex. `pio run -e crowpanel-p4`. [docs/CROWPANEL-P4.md](docs/CROWPANEL-P4.md) |
-  | 2.4" CYD with an ST7789 — ESP32-2432S024R | Community, test list (?lab=1) | The RL Phantom's wiring with an ST7789 screen. Tested by IMXNOOBX |
-++<<<<<<< HEAD
+ +| Elecrow CrowPanel Advanced 10.1" ESP32-P4 | Community, test list (?lab=1) | 1024×600 touchscreen on an ESP32-P4 with an ESP32-C6 radio: the Tab5's build in a bigger frame. WiFi and Bluetooth detection both work. Tested by ak-rex. `pio run -e crowpanel-p4`. [docs/CROWPANEL-P4.md](docs/CROWPANEL-P4.md) |
+ +| 2.4" CYD with an ST7789 — ESP32-2432S024R | Community, test list (?lab=1) | The RL Phantom's wiring with an ST7789 screen. Tested by IMXNOOBX |
 ++=======
++ | M5Stack StickS3 | Yes | 1.14" screen, landscape, two buttons. A keychain: shake and knock poke Squachy, FOB MODE. [docs/SMALL-BOARDS.md](docs/SMALL-BOARDS.md) |
++ | M5Stack Cardputer ADV | Yes | Driven from its keyboard, with hotkeys. Not the original Cardputer. SD card, the XL mod EXT screen, and a Grove GPS for **wardriving**. [docs/SMALL-BOARDS.md](docs/SMALL-BOARDS.md) |
++ | LilyGo T-Watch S3 / S3 Plus | Yes | On your wrist, with a battery and a buzz. Listens to **LoRa**; the S3 Plus adds **GPS**. See [On the watch](#on-the-watch) |
++ | M5Stack Tab5 | Yes | 5" 1280×720 tablet on an ESP32-P4, whose radio is a separate ESP32-C6. WiFi and Bluetooth detection both work. On its first boot it offers a one-time update for the radio chip (about 15 seconds; keep it plugged in). Reads a microSD card (the HD movie pack), and Alley Cat is built in. Has its speaker and a battery meter. [docs/TAB5.md](docs/TAB5.md) |
++ | Elecrow CrowPanel Advanced 10.1" ESP32-P4 | Community, test list (?lab=1) | 1024×600 touchscreen on an ESP32-P4 with an ESP32-C6 radio: the Tab5's build in a bigger frame. WiFi and Bluetooth detection both work. Tested by ak-rex. `pio run -e crowpanel-p4`. [docs/CROWPANEL-P4.md](docs/CROWPANEL-P4.md) |
++ | 2.4" CYD with an ST7789 — ESP32-2432S024R | Community, test list (?lab=1) | The RL Phantom's wiring with an ST7789 screen. Tested by IMXNOOBX |
 + | Hosyond / LCDWiki 4.0" CYD — E32R40T | Community, test list (?lab=1) | 320×480 ST7796S, resistive touch, speaker. Tested by mjwgeek |
 + | 2.8" ILI9341 CYD with dead touch — Freenove FNK0114F and others | Community, test list (?lab=1) | The 2.8" CYD's screen and pins with the touch chip on the screen's own wires: on the usual ILI9341 build the picture is right and touch does nothing. Wiring and fix by jabone. `pio run -e cyd-ili9341-shared` |
 + | Elecrow CrowPanel ESP32 Miner 2.8" — DHM04728D | Community, test list (?lab=1) | ILI9341, resistive touch on the screen's wires. No status light. Pins from erikpunch. `pio run -e crowpanel28` |
 + | Wireless-Tag WT32-SC01 | Community, test list (?lab=1) | 3.5" ST7796 with FT6336 capacitive touch on an ESP32-WROVER. Tested by thumpersecure. `pio run -e wt32-sc01` |
 + | M5Stack Cardputer Zero | BETA, Linux app ([download](#cardputer-zero)) | Not firmware: SquachWatch as a Linux program on the Cardputer Zero (Raspberry Pi CM0). **Needs a USB WiFi adapter that supports monitor mode**: the built-in WiFi can't sniff, so without one it only sees Bluetooth. Grove GPS and the Cap LoRa-1262 optional. By Bratag-labs. See [Cardputer Zero](#cardputer-zero) |
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
   | ZLX-ESP32-2 | Community, test list (?lab=1) | An ESP32-C5 with a 2.8" ST7789 and resistive touch, GPS header, speaker. Scans 5 GHz too. Tested by Alpine74Rocket |
 + | NMTech NM-Display 2.8 | Community, test list (?lab=1) | ESP32-S3, 2.8" ST7789, capacitive touch, SDMMC card slot, speaker, battery through its AXP2101, QMI8658 motion sensor (shake to wake, the screen turns with the board). No status light (the board has none). Tested by jcarr. `pio run -e nmtech28`. Pins in [docs/PINOUT.md](docs/PINOUT.md) |
 + | Waveshare ESP32-S3-Touch-AMOLED-1.75C | Community, test list (?lab=1) | A 1.75" round 466×466 AMOLED with capacitive touch and a battery gauge. Draws the T-Watch's 240×240 layout scaled into the disc. [docs/WAVESHARE-S3-AMOLED-175.md](docs/WAVESHARE-S3-AMOLED-175.md) |
   
   Board builds and their confirmed hardware support are listed in
   `platformio.ini`. Compatible variants can share an environment when runtime
-@@@ -201,14 -283,29 +223,28 @@@ older that can't reach the site needs o
+@@@ -201,14 -284,29 +236,28 @@@ older that can't reach the site needs o
   Two ways, neither of which installs anything. At boot, a board with a saved
   WiFi network joins it for about a second, asks squachwatch.com for the latest
   version of its own build, and lets go again, all before Bluetooth starts;
@@ -98,11 +130,11 @@ index 7d7fcdd,aa971db..0000000
 + **WIFI NETWORKS** under Settings > WIFI is where the board keeps the networks it
 + knows: up to six, with USED FIRST on the one it tries first. Tap another and
 + press USE to make it that one. ADD picks one from
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
   a scan and takes the password on the board's keyboard; it is not checked by
   joining, since joining means giving Bluetooth up until a restart, but at the
   next boot check, and each row then says how that went: joined, wrong
-@@@ -243,18 -357,57 +279,67 @@@ none of the saved networks is in range
+@@@ -243,23 -358,64 +292,79 @@@ none of the saved networks is in range
      early, or it clears itself after 10 seconds. A device on your watch list
      gets LOCKED ON instead, which waits for your tap (see
      [Alert controls](#alert-controls)).
@@ -119,7 +151,7 @@ index 7d7fcdd,aa971db..0000000
 +    hours still count. The lights never swap faster than twice a second.
 +    Flock cameras, plate readers and gunshot sensors get the ordinary card:
 +    they hang on poles, and no officer has to be near one.
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
   
   If a microSD card is present, every detection is also appended to
  -`squachwatch-YYYYMMDD.log`, one file per day (`squachwatch-nodate.log` until
@@ -127,7 +159,6 @@ index 7d7fcdd,aa971db..0000000
  -where the time is UTC once the clock is set and milliseconds since boot
  -before that. Boards with GPS add `lat,lon,accuracy` columns, filled in
  -while they have a fresh fix.
- -
  +`squachwatch-<day>.log` (CSV: `ts,type,rssi,mac,channel,vendor,ssid`).
  +
 ++<<<<<<< HEAD
@@ -139,6 +170,11 @@ index 7d7fcdd,aa971db..0000000
  +setting back, keeping your squad, WiFi networks, MY ALERTS, log and
  +unlocks. Removing a saved network, a MY ALERT or an ignored device happens
  +at once, with a six-second **UNDO** strip in case your thumb slipped.
+ +
+ +### The clock
+  
+ +There is no GPS (except on the T-Watch S3 Plus, which sets its clock from
+ +it when it has a fix), and the board never joins a network to scan. But it
 ++=======
 + On the Freenove S3 boards and the T-Deck, **Settings → WIFI → SHARE LOGS** serves those
 + files and the black box to a browser on your own WiFi; see
@@ -172,11 +208,18 @@ index 7d7fcdd,aa971db..0000000
 + **MODE** on the main screen opens a page of its own: SQUACHY, NEWSROOM,
 + TERMINAL, DESK CLOCK, SERIOUS MODE and RADIO TOOLS. Tap the one you want.
 + Each has MODE or BACK on it, so none of them is a dead end.
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
-  
-  ### The clock
-  
-@@@ -307,9 -465,11 +392,17 @@@ goes still and quiet, and when it runs 
++ 
++ ### The clock
++ 
++ Most boards have no GPS. The ones that do (the T-Watch S3 Plus, the T-Deck
++ Plus, the Marauder V8, the Cardputer ADV with a Grove GPS, the Freenove S3
++ GPS builds, and a CYD with a module plugged in) set their clock from it when
++ they have a fix. The board never joins a network to scan. But it
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
+  does join one for the update check at boot, and for UPDATE OVER WIFI, and the
+  clock rides along: one NTP round trip while the radio is up anyway, about a
+  second. The zone is yours to pick, and there are three ways: the web
+@@@ -307,9 -466,11 +412,17 @@@ goes still and quiet, and when it runs 
   green, he tells you to stand up, and a five-minute break counts down on its
   own. A tap on the running timer stops it. The desk keeps its own
   background, picked with a tap at the left or right edge and remembered
@@ -190,11 +233,11 @@ index 7d7fcdd,aa971db..0000000
 + it: by default a catch shows as a small card by the buttons instead of the
 + full ALERT (tap it for the full card; DESK ALERT below changes that), and a
 + squad message stands where Squachy
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
   stands, as a polaroid of the sender's Squachy with his name in the margin,
   the message on a note beside it and the time it came, until you tap it.
   The power saver never dims this screen.
-@@@ -331,6 -491,119 +424,122 @@@ opens it too)
+@@@ -331,6 -492,125 +444,128 @@@ opens it too)
   | **HOW MANY** | How many of them, the same choices as the SquachMesh menu's CROWD. Follows CROWD until you change it |
   | **VISITOR** | With one visitor: CHATS (the two of them talk in place, bigger, with their words up on the clock) or FULL VISIT (the main screen's whole visit: walk in, high five, set pieces, emotes) |
   
@@ -228,6 +271,12 @@ index 7d7fcdd,aa971db..0000000
 +   Markets, In Memoriam, Corrections, Cold Case and more), commercials for
 +   the outfits and pets, viewer mail from your squad, and bloopers. The lines
 +   come off a deck, so nobody repeats until the rest have been said.
++ - **The showpieces.** One a show, in turn. **CHOPPER 1337** flies over hills
++   that are tonight's devices, taller for a stronger signal. **THE MAIN
++   EVENT** is two of tonight's gadgets boxing, best of three: tap **PLAY** to
++   take over, then PUNCH, BLOCK and SPECIAL. **GREETZ** is a 1980s cracktro
++   that thanks what the board caught. **TAKE IT APART** opens up one gadget
++   and says what each part does; tap the words for the next part.
 + - **The band.** Every other show closes with Kilowatt, a one-man band with a
 +   guitar made from a CYD. The WiFi router is on drums: it hits one each time
 +   your board hears a packet. There are 11 songs with words to follow, one
@@ -313,11 +362,11 @@ index 7d7fcdd,aa971db..0000000
 + [move to the new layout](#more-room-on-the-classic-boards-v1540); once the
 + board is on the new layout, MODE finds it.
 + 
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
   ### Human sensing
   
   <p align="center">
-@@@ -384,6 -672,38 +593,41 @@@ ESP32 and ESP32-S3 board has it, and s
+@@@ -384,6 -679,38 +619,41 @@@ ESP32 and ESP32-S3 board has it, and s
   its own ESP32-C6 radio (it joins your network over the C6, so add one in
   **SETTINGS > WIFI NETWORKS** first). The ESP32-C5 boards do not yet.
   
@@ -348,37 +397,50 @@ index 7d7fcdd,aa971db..0000000
 + that records to a card says nothing at all. CLEAR means no jammer and no
 + non-stop video sender on 2.4 GHz. It does not mean the room is clean.
 + 
-+ It only listens, and only on WiFi channels 1 to 13. It is on the ESP32 and
-+ ESP32-S3 boards with a touch screen, except the CrowPanel 7
-+ and the Wio Tracker L2 Pro; an ESP32 board needs the new flash layout. The Tab5
-+ has it too: the first time you open it there, it offers a one-minute update for
-+ the Tab5's radio. So does the Marauder V8, on 2.4 GHz like the rest: its 5 GHz
++ It only listens, and only on WiFi channels 1 to 13. It is on the ESP32,
++ ESP32-S3 and ESP32-C5 boards with a touch screen, except the CrowPanel 7 and
++ the Waveshare 3.5B; an ESP32 board needs the new flash layout. The Tab5 has it
++ too: the first time you open it there, it offers a one-minute update for the
++ Tab5's radio. On the ESP32-C5 boards it is 2.4 GHz like the rest: their 5 GHz
 + side is not part of this. It is new: the names it gives signals are guesses.
 + 
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
   ## The alert card
   
   A catch takes the screen as a card with a verdict on it: **NEW**, **MET
-@@@ -484,10 -803,11 +727,18 @@@ the screen
-  | **ALERT FILTER** | Settings: ALL, MED+, HIGH ONLY | The lowest confidence allowed to take over the screen |
-  | **TYPE FILTER** | Settings | Whole detection types on or off. An off type is dropped, not logged. IBEACON and LISTENER start off; RECORDER starts on |
-  | **MY ALERTS** | Settings | Up to eight WiFi names of your own to alert on, each with an optional label for the alert card. Plain text catches names that start with it; `*` stands for anything and `?` for one character, so `veh*` catches `veh912` and `veh9??` catches `veh901`. Patterns need at least two fixed characters. A duress wipe clears the list |
+@@@ -478,16 -804,18 +747,31 @@@ the screen
+  
+  | Control | Where | What it does |
+  |---|---|---|
 ++<<<<<<< HEAD
+ +| **IGNORE** | The alert card, or a LOG row | That one device never raises an alert again, and its LOG row wears an IGNORED tag. UN-IGNORE undoes it; Settings → IGNORED lists them all |
+ +| **SNOOZE** | The alert card | The same, for a while: each tap steps it up (10 min, 30 min, 1 hour, 4 hours), and it locks in three seconds after the last tap |
+ +| **AUTO SNOOZE** | Settings: OFF, AFTER 5, AFTER 10 | After that many alerts a device has to come 7 dB closer than it ever has before it may interrupt again. Its allowance comes back after half an hour |
+ +| **ALERT FILTER** | Settings: ALL, MED+, HIGH ONLY | The lowest confidence allowed to take over the screen |
+ +| **TYPE FILTER** | Settings | Whole detection types on or off. An off type is dropped, not logged. IBEACON and LISTENER start off; RECORDER starts on |
+ +| **MY ALERTS** | Settings | Up to eight WiFi names of your own to alert on, each with an optional label for the alert card. Plain text catches names that start with it; `*` stands for anything and `?` for one character, so `veh*` catches `veh912` and `veh9??` catches `veh901`. Patterns need at least two fixed characters. A duress wipe clears the list |
  +| **Watch list** | WATCH on the alert card, or hold a LOG row for its card, then WATCH | When that device turns up you get **LOCKED ON**: a radar scope with its signal and whether it is getting closer, which stays until you tap it. A watched device always gets through AUTO SNOOZE and spam floods. While one is set, Settings shows a **WATCHING** row with its name; tap it to stop watching |
  +| **RING** | RING on a tracker's alert card, or hold its LOG row → RING IT | On the S3 and C5 boards, for an AirTag, Samsung, Google or Tile tracker: the board connects for a few seconds and asks it to play its sound, then says how it went (RINGING, NO ANSWER, NO SOUND or IT SAID NO). Trackers only beep for strangers while they are away from their owner's phone, so one sitting next to its owner will usually say no. The idea came from JBoHack and Hedge |
  +| **HUNT MODE** | HUNT on the alert card (a tracker's card opened from LOG has it in SNOOZE's place, next to RING), or hold a LOG row or a SCAN result | A signal gauge to walk the device down. While a hunt runs, the HUNTING pill on the main screen takes you back to it; STOP HUNT ends it, and so does a tap on the **HUNTING** row in Settings. A phone changes its Bluetooth address every 15 minutes or so: hunting one picked from SCAN, the board notices when it goes quiet and a new one of its kind turns up, and asks whether to follow it |
  +| **Phone labels** | SCAN → BLE | Devices that give no name are labelled from their broadcast when it says what they are: (iPhone?), (Android?), (Samsung?), (AirPods?), (Apple). Best guesses, hence the question marks. iPhones never broadcast their own name over Bluetooth |
 ++=======
++ | **IGNORE** | The alert card, or a LOG row | That one device never raises an alert again, and its LOG row wears an IGNORED tag. UN-IGNORE undoes it; Settings → IGNORED lists them all, and under them whatever is snoozed, with the time left and a WAKE button |
++ | **SNOOZE** | The alert card | The same, for a while: tap it and pick 10 MIN, 30 MIN, 1 HOUR or 4 HOURS from the chips that come up |
++ | **AUTO SNOOZE** | Settings: OFF, AFTER 5, AFTER 10 | After that many alerts a device has to come 7 dB closer than it ever has before it may interrupt again. Its allowance comes back after half an hour. The alert that uses up the last one says QUIET UNLESS IT NEARS |
++ | **WHILE YOU WERE BUSY** | Automatic | Come back to the main screen after a minute or more in a menu or on a hunt, and if two or more new devices turned up meanwhile, one page lists them, the serious ones first. A serious one that is still around gets its own alert card right after |
++ | **ALERT FILTER** | Settings: ALL, MED+, HIGH ONLY | The lowest confidence allowed to take over the screen |
++ | **TYPE FILTER** | Settings | Whole detection types on or off. An off type is dropped, not logged. IBEACON and LISTENER start off; RECORDER starts on |
++ | **MY ALERTS** | Settings | Up to eight WiFi names of your own to alert on, each with an optional label for the alert card. Plain text catches names that start with it; `*` stands for anything and `?` for one character, so `veh*` catches `veh912` and `veh9??` catches `veh901`. Patterns need at least two fixed characters. A duress wipe clears the list |
 + | **Watch list** | WATCH on the alert card, or tap a LOG row for its card, then WATCH | When that device turns up you get **LOCKED ON**: a radar scope with its signal and whether it is getting closer, which stays until you tap it. A watched device always gets through AUTO SNOOZE and spam floods. Settings → ALERTS → **WATCH LIST** holds up to eight: tap one for its last two weeks, HUNT, NAME, REMOVE, and whether to be told when it comes back, leaves or moves closer. **ADD** takes an address you type in, WiFi or Bluetooth, for something it has not heard yet |
 + | **RING** | RING on a tracker's alert card, or tap its LOG row → RING IT | On the S3 and C5 boards, for an AirTag, Samsung, Google or Tile tracker: the board connects for a few seconds and asks it to play its sound, then says how it went (RINGING, NO ANSWER, NO SOUND or IT SAID NO). Trackers only beep for strangers while they are away from their owner's phone, so one sitting next to its owner will usually say no. The idea came from JBoHack and Hedge |
 + | **SAY HI** | SAY HI on a Pwnagotchi's alert card, or tap its LOG row | Puts a message on the Pwnagotchi's own screen: pick a ready-made one or type up to 24 characters. It sends for a minute, or until you tap STOP, and shows the face the Pwnagotchi is making meanwhile. What goes out is in the [FAQ](docs/FAQ.md#does-it-transmit-anything). Not on the Tab5, the CrowPanel P4 or the Cardputer Zero, and not in Serious Mode |
 + | **HUNT MODE** | HUNT on the alert card (a tracker's card opened from LOG has it in SNOOZE's place, next to RING), or tap a LOG row or a SCAN result | A game of hot and cold with the device. The gauge runs from ice blue (far) to red (in your hand) and says RIGHT HERE, CLOSE, NEARBY or FAR OFF with the signal in dBm; the edge of the screen glows the same colour and beats faster as you close in. The line on top says GETTING WARMER, GETTING COLDER or HOLDING STEADY, then QUIET or LOST with the seconds when the device stops talking. **YOUR TRAIL** is the last minute as footprints, with a flag where the signal was best and how long ago you stood there. **TURN** finds a direction without a compass: hold the board to your chest and turn right, once round, with the hand on the screen (8 seconds, up to 24 for a tag that rarely speaks). Your body blocks the signal behind you, so it can point at the loudest side, or say NOT SURE when there isn't one. The arrow counts from where you faced at the start, so go straight away: the board can't tell when you move. Get there and **FOUND IT!** shows your time, the signal from start to finish, how many turns it took and your best time; a tracker can be rung from there on boards with RING. While the screen is up the board stays on that device's WiFi channel, and the screen doesn't dim. Boards with a speaker (or the watch's buzzer) can **click**: faster and higher as you get closer; the little speaker in the title row (CLICKS on the smallest screens) turns it on and off. While a hunt runs, the HUNTING pill on the main screen takes you back to it; STOP HUNT ends it, and so does a tap on the **HUNTING** row in Settings. A phone changes its Bluetooth address every 15 minutes or so: hunting one picked from SCAN, the board notices when it goes quiet and a new one of its kind turns up, and asks whether to follow it |
 + | **Phone labels** | SCAN | Devices that give no name are labelled from their broadcast when it says what they are: (iPhone?), (Android?), (Samsung?), (AirPods?), (Apple). Best guesses, hence the question marks. iPhones never broadcast their own name over Bluetooth |
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
   | **Spam floods** | Automatic | A storm of fake tags (piles of addresses heard for a moment and never again) gets one alert with a SPAM: N FAKE TAGS banner, then quiet logging until it dies down |
   | **HEADS-UP** | Settings → SQUACHMESH | Serious catches from your squad's boards arrive as a banner; see [SquachMesh](#squachmesh) |
   
-@@@ -520,17 -843,28 +771,39 @@@ to three characters. It changes the scr
+@@@ -520,17 -851,28 +804,39 @@@ to three characters. It changes the scr
   - **BOOT** on the CYD boards: a short press turns the screen off, and
     only another press turns it on (**POCKET MODE**: a touch won't, so a
     board in a pocket stays dark). Alerts still light it for their card,
@@ -414,11 +476,72 @@ index 7d7fcdd,aa971db..0000000
 + - **BATTERY** (Settings → SYSTEM) on the Freenove ESP32-S3 boards, the
 +   Marauder V8 and the T-Deck Plus: the charge as a percentage and a voltage,
 +   or NONE with no battery plugged in.
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
   - **LAST RUN** (Settings → SYSTEM): how long the previous power-up lasted.
   
   ## On the watch
-@@@ -740,29 -1129,63 +1013,65 @@@ one board by hand, then UPDATE SQUAD fr
+@@@ -550,12 -893,51 +856,60 @@@ The LilyGo T-Watch S3 and S3 Plus run t
+    [docs/LORA.md](docs/LORA.md).
+  - **TAGS + RINGS**: LOG ONLY by default, so trackers and Ring cameras are
+    logged without waking the screen or buzzing. ALERT puts them back.
+++<<<<<<< HEAD
+ +- **Wardriving**, S3 Plus only: **WARDRIVE** switches the GPS and its log on
+ +  together. WiFi networks (with their security) and Bluetooth devices are
+ +  logged with position, altitude and accuracy while there is a fresh fix,
+ +  kept in the watch's own flash across restarts. **DOWNLOAD WIGLE FILE** on
+ +  the web flasher (desktop Chrome or Edge) saves it as a file for
+ +  [wigle.net](https://wigle.net/uploads).
+++=======
++ - **BATTERY** and **CHIP TEMP** at the top and bottom of WATCH SETTINGS are
++   readings: the charge, and the chip's temperature in °C.
++ - **Wardriving**, S3 Plus only: **WARDRIVE** opens the WARDRIVE page (see
++   [Wardriving](#wardriving)). WiFi networks (with their security) and
++   Bluetooth devices are logged with position, altitude and accuracy while
++   there is a fresh fix, kept in the watch's own flash across restarts.
++ 
++ ## Wardriving
++ 
++ On the boards with a GPS -- the T-Deck Plus, the T-Watch S3 Plus, the
++ Cardputer ADV with its Grove GPS, the Marauder V8, the Freenove S3 GPS
++ builds and a CYD with a GPS plugged in -- **WARDRIVE** in Settings (WATCH
++ SETTINGS on the watch) opens a page of its own:
++ 
++ - **WARDRIVE** switches the GPS and the log on together. Only sightings made
++   with a fresh fix are kept.
++ - **GPS**: the fix, the satellites, or why there is none yet.
++ - **THIS DRIVE**: networks and Bluetooth devices written since it was turned on.
++ - **FILE** (SD boards): the WiGLE file this drive is writing, `/wigle-YYYYMMDD-HHMM.csv`.
++   **KEPT** (the watch): how much of its flash log is used.
++ 
++ **Getting it to WiGLE.** Every board can go through the web flasher:
++ **UPLOAD TO WIGLE** under AFTER INSTALLING takes your API name and token
++ from [wigle.net/account](https://wigle.net/account) and sends files straight
++ from the page to WiGLE: the watch's log from DOWNLOAD WIGLE FILE, or the
++ `wigle-*.csv` files off an SD card. Nothing passes through squachwatch.com,
++ and the name and token stay in your browser only if you tick the box.
++ 
++ The S3 boards with room for it -- **T-Deck Plus, T-Watch S3 Plus and the
++ Freenove S3 GPS builds** -- upload by themselves. **SEND KEY TO MY BOARD** on
++ the same panel gives the board your key over the cable, once. Then the
++ WARDRIVE page has:
++ 
++ - **UPLOAD NOW**: pauses the radios the way a WiFi update does, joins the
++   strongest saved network (SETTINGS > WIFI NETWORKS), and sends what is new
++   over HTTPS. The SD boards send each finished drive's file and move it to
++   `/wigle-sent`; the watch sends what it has kept since its last upload.
++ - **AUTO UPLOAD**: ON CHARGER does that by itself, at most every half hour,
++   when the board is on the charger, on the main screen and untouched for a
++   minute.
++ - **WIGLE KEY** (whose it is) and **LAST UPLOAD** (when, and how many rows).
++ 
++ The CYDs and the Cardputer do not have the room for HTTPS, so their page says
++ to upload at squachwatch.com. A duress wipe forgets the key along with the
++ logs.
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
+  
+  ## The status light
+  
+@@@ -740,29 -1137,64 +1094,66 @@@ one board by hand, then UPDATE SQUAD fr
   
   None of this finds anything. All of it is why you leave him on.
   
@@ -460,13 +583,14 @@ index 7d7fcdd,aa971db..0000000
 + | **TEXT SPEED** | Settings → SCREEN → TEXT SIZE | How long words stay up: NORMAL, SLOW (half as long again) or SLOWER (twice as long). His bubbles, the pets, pop-up notes, alert cards and the whole NEWSROOM, which slows down with its words so nothing overlaps |
 + | **CRYPTID FIELD GUIDE** | Settings → TROPHIES | A page for every cryptid he has found, and a clue for the ones he has not. EQUIP puts a found one out as his pet |
 + | **SQUACHY-DEX** | Settings → TROPHIES | A card per detection type: lore, habitat, radio, rarity, and your own record with it. Whatever you catch most, ten or more, becomes his nemesis |
-+ | **RANDOM ENCOUNTERS** | Settings → SQUACHY; the FIELD JOURNAL is under TROPHIES | Every so often something turns up on the main screen: a stranger Squachy, a wandering goblin, your last catch on little legs, the pet's zoomies, a giant Mothman over the horizon, a lost WiFi signal to tap home, an evil twin, a UFO, or -- rarely -- the Elder, who gets his photo taken if you tap him in time. (A tenth, the mimic, only the free roll can find: see below.) The board rolls its own dice every ten minutes of main-screen time, and what it has caught tilts them. On average it is one every hour and a quarter of screen time, never more than four hours. You see the roll: a gold d20 drops in by his feet and shows its number (6 and up is a hit, the rarer the higher, and a 20 is a shiny), so nobody takes a made-up visitor for a SquachWatcher in range. The three that come as visitors fall out of a hole in the sky, boot the die off the screen, and leave by the same hole; somebody really in range walks in from the edge. About one empty roll in four is shown as well: the die lands on a dud and Squachy cannot work out what it wanted. A 1 is worse: it bounces up off the floor and onto his head, and he sees stars. A 20 turns gold with rays behind it, and he cheers. There is also a **FREE ROLL** anybody can make: one is waiting after the update and another turns up after every twelve hours the board has been running (counted across restarts, so pulling the plug earns nothing). Its die sits on the floor by the right-hand edge of the main screen for thirty seconds, then rolls off if nobody has touched it; tap it and it goes up and comes down as an honest d20 that the journal counts (1 to 5 nothing, 6 to 12 COMMON, 13 to 16 UNCOMMON, 17 and 18 RARE, 19 LEGENDARY, 20 a shiny). With no touch screen, press **P** on a Cardputer ADV or T-Deck Plus, or select **FREE ROLL** on the FIELD JOURNAL page, which also says how long until the next one. While the die waits, it now and then rolls over and bumps Squachy's foot, and he boots it off the edge of the screen and back to its spot. And about one time in eight it was never a die: touch it and it opens its eyes, grows teeth and goes for him (**THE MIMIC**, the journal's tenth entry). A shiny one looks it for as long as it is there: sparkles round it and a trail of them behind, the Legend's aura on a shiny Squachy and gold skin on a shiny goblin. Once you have done the unlock-everything hold, **P** plays the next dice scene on demand instead: a miss, a 1, each of the nine the dice pick in turn, a 20, and the mimic. Those are only played, and the journal does not count them. **ENCOUNTERS** sets OFF, RARE, NORMAL or OFTEN; the **FIELD JOURNAL** keeps who has turned up, how often and when, and the shinies (one in 64) |
++ | **RANDOM ENCOUNTERS** | Settings → SQUACHY; the FIELD JOURNAL is under TROPHIES | Every so often something turns up on the main screen: a stranger Squachy, a wandering goblin, your last catch on little legs, the pet's zoomies, a giant Mothman over the horizon, a lost WiFi signal to tap home, an evil twin, a UFO, or -- rarely -- the Elder, who gets his photo taken if you tap him in time. (A tenth, the mimic, only the free roll can find: see below.) The board rolls its own dice every ten minutes of main-screen time, and what it has caught tilts them. On average it is one every hour and a quarter of screen time, never more than four hours. You see the roll: a gold d20 drops in by his feet and shows its number (6 and up is a hit, the rarer the higher, and a 20 is a shiny), so nobody takes a made-up visitor for a SquachWatcher in range. The three that come as visitors fall out of a hole in the sky, boot the die off the screen, and leave by the same hole; somebody really in range walks in from the edge. About one empty roll in four is shown as well: the die lands on a dud and Squachy cannot work out what it wanted. A 1 is worse: it bounces up off the floor and onto his head, and he sees stars. A 20 turns gold with rays behind it, and he cheers. There is also a **FREE ROLL** anybody can make: one is waiting after the update and another turns up after every twelve hours the board has been running (counted across restarts, so pulling the plug earns nothing). Its die sits on the floor by the right-hand edge of the main screen for thirty seconds, then rolls off if nobody has touched it; tap it and it goes up and comes down as an honest d20 that the journal counts (1 to 5 nothing, 6 to 12 COMMON, 13 to 16 UNCOMMON, 17 and 18 RARE, 19 LEGENDARY, 20 a shiny). With no touch screen, press **P** on a Cardputer ADV or T-Deck Plus, or select **FREE ROLL** on the FIELD JOURNAL page, which also says how long until the next one. While the die waits, it now and then rolls over and bumps Squachy's foot, and he boots it off the edge of the screen and back to its spot. And about one time in eight it was never a die: touch it and it opens its eyes, grows teeth and goes for him (**THE MIMIC**, the journal's tenth entry). A shiny one looks it for as long as it is there: sparkles round it and a trail of them behind, the Legend's aura on a shiny Squachy, gold skin on a shiny goblin, and a Mothman or an Elder that is gold all through. Once you have done the unlock-everything hold, **P** plays the next dice scene on demand instead: a miss, a 1, each of the nine the dice pick in turn, a 20, and the mimic. Those are only played, and the journal does not count them. **ENCOUNTERS** sets OFF, RARE, NORMAL or OFTEN; the **FIELD JOURNAL** keeps who has turned up, how often and when, and the shinies (one in 64) |
 + | **BINGO** | Settings → TROPHIES | A weekly card of sixteen detection types. Four in a row is a line, and finished weeks make a streak |
-+ | **SQUACHY'S DIARY** | Settings → TROPHIES | Lifetime catches, most caught, first ever catch, best streaks, times petted |
++ | **SQUACHY'S DIARY** | Settings → TROPHIES | Lifetime catches, most caught, first ever catch, best streaks, times petted. Its TODAY button opens the daily recap |
++ | **DAILY RECAP** | Settings → ALERTS, or TODAY in the diary | The last 24 hours on one page: how many devices, whether anything followed you, the busy hours, and each kind with its count (police gear always first; tap one for its LOG). OFF, or an hour from 6 to 10 PM for it to come up by itself; it never does while you are touching the screen or watching a film |
 + | **SHOW OFF** | Settings → TROPHIES | Every pose he knows, back to back, each one named |
 + | **REPLAY INTRO** | Settings → TROPHIES | Runs the first-boot walkthrough again, after asking |
 + | **RESET STATS** | Settings → SYSTEM | Clears every detection total, after asking. Outfits earned by count lock again; ones you found stay yours |
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
   | **Regulars** | Automatic | A device seen on three different days gets a name, on its LOG row and when he greets it |
  -| **TERMINAL MODE** | MODE → TERMINAL (Settings on the StickS3) | Swaps Squachy and the pets for a desktop of windows: a LOG you can sort by time, kind, device or signal (tap a heading, tap again to flip), the AIR graph, COUNTS by kind and the LATEST catch. Tap a picked line again, or LATEST, and its alert card opens; closing it goes back to the terminal. For when you just want a detector (it used to be BORING MODE) |
  -| **SERIOUS MODE** | MODE → SERIOUS MODE, Settings → TOOLS, or picked at first boot | The same detector with nobody in it: no Squachy, no jokes, big plain readouts in field, night red or daylight colors. MODE has the summary, the live log (TERMINAL MODE's, sorting and all) and the desk. **HOME SCREEN** under TOOLS picks which of the first two it starts on |
@@ -497,11 +621,11 @@ index 7d7fcdd,aa971db..0000000
 + catches: TINFOIL at 5, SHADOW at 15, PLUMBER BRO at 25, TALL BRO at 40, SPACE
 + at 60, BLUE BLUR at 100 and CAPTAIN at 150. The other twelve are hidden behind
 + things nobody tells you about, most of them on the background they belong
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
   to, and one of those is a punishment rather than a prize. Two of them are
   in the animation at the top of this page.
   
-@@@ -863,9 -1321,16 +1172,22 @@@ SquachWatch-CYD
+@@@ -863,9 -1333,16 +1257,22 @@@ SquachWatch-CYD
   - CHARGE MODE's battery gauge and voltage (PR #168): **MisterLotto**.
   - LCDwiki ES3N28P build, and the silent-touch fix for the Freenove S3
     builds (PR #178): **kevinelliott**.
@@ -520,11 +644,11 @@ index 7d7fcdd,aa971db..0000000
 + - RING, making a tracker play its sound: the idea came from **JBoHack**
 +   and **Hedge**. The sound commands are the ones
 +   [AirGuard](https://github.com/seemoo-lab/AirGuard) (seemoo-lab) documents.
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
   - AWOK 2.4" board port (ESP32-Marauder V6.1 hardware): **bkbroiler**,
     who did the actual pin-mapping and shared-bus touch-calibration work
     that made this board possible.
-@@@ -876,11 -1341,26 +1198,12 @@@
+@@@ -876,11 -1353,48 +1283,43 @@@
   - GPS and wardriving to the SD card on the CYD, and the SD log's dates
     (PR #46): **jotra7**. The Marauder V8 wardrives with it.
   - The Marauder V8 itself, and the Marauder project it comes from:
@@ -537,14 +661,39 @@ index 7d7fcdd,aa971db..0000000
  +  **justcallmekoko**.
   - Freenove ESP32-S3 Display 2.8" port: **greasy-electronics**.
 + - NMTech NM-Display 2.8 port: **jcarr**.
++ - Waveshare ESP32-S3-Touch-LCD-3.5 port (PR #158): **Heerinks**. The 3.5B was
++   tested by **Jester-X1**.
++ - Waveshare ESP32-S3-Touch-AMOLED-1.75C port (PR #176): **dandinu**.
++ - M5Stack CoreS3 port (PR #183), and squad menus that take every tap
++   (PR #212): **H3llawts**.
++ - M5Stack Tough port (PR #219): **electromechpro**.
++ - Wireless-Tag WT32-SC01 build (PR #228): **thumpersecure**.
++ - 2.8" boards with touch on the screen's own wires: wiring by **jabone**. The
++   CrowPanel Miner 2.8's pins: **erikpunch**.
++ - SHARE LOGS (PR #98), the SD log that writes every row (PR #216) and catching a
++   karma attack by what it does (PR #218): **SteamWolfAU**.
++ - DAILY RECAP (PR #262), Parrot drones over WiFi (PR #257), and moving LoRa's
++   and Bluetooth's tables to the roomier memory (PRs #258, #259):
++   **retrodroid32**.
++ - Battery readout on the 4.0" CYD (PR #246): **crashf**.
++ - Taiwan's LoRa plan and the Taipei time zone (PR #162): **ninedter**.
++ - The E32R28T's speaker (PR #130): **infyrno1010101**.
++ - A Tab5 power-up that no longer counts as a crash (PR #236):
++   **RamiNoodle733**.
++ - The Cardputer Zero app's log rows and window size (PRs #229, #230):
++   **Afrodoc555**. The CI's updater build (PR #238): **anphonic**.
   - Freenove 3.2" pin work: **DevOpsDAdams**.
   - 3.5" capacitive (ESP32-3248S035C) build: **VV-B0Y**.
- -- Waveshare ESP32-C5-Touch-LCD-2.8 port: **bobsdinner-cell**.
- -- Waveshare ESP32-C5-Touch-LCD-3.5 port and its LC76G GPS: **slickrick773**.
- -- The E32R28T build with its battery reading: **phreakmonkey**.
- -- Meshtastic channels with 32-byte keys: **rbales79**. The Meshtastic Turbo
- -  presets: **Bandicoot**.
- -- The emulator building on macOS, and its incremental build: **aroth**.
+++<<<<<<< HEAD
+++=======
++ - Waveshare ESP32-C5-Touch-LCD-2.8 port, and its speaker, battery, GPS and
++   clock (PR #80): **bobsdinner-cell**.
++ - Waveshare ESP32-C5-Touch-LCD-3.5 port and its LC76G GPS: **slickrick773**.
++ - The E32R28T build with its battery reading: **phreakmonkey**.
++ - Meshtastic channels with 32-byte keys: **rbales79**. The Meshtastic Turbo
++   presets: **Bandicoot**.
++ - The emulator building on macOS, and its incremental build: **aroth**.
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
   - Testing every single build, boot loops and green skies included: **Houdini**.
  -- Goblin visitors: **MostlyWithinSpec**, maker of Network Goblin Scout, who
  -  published the goblin beacon format in issue #37 so a goblin could visit a
@@ -552,27 +701,50 @@ index 7d7fcdd,aa971db..0000000
   - Bug reports that found real bugs: **rrahmani** (Remote ID never caught a
     real drone; photos and a diagnosis of the 3.5" drawing half its screen
     twice), **bradshapiro59** (phantom Flock alerts from garbage Bluetooth
+diff --cc extra_script.py
+index 059f9b0,c174cc0..0000000
+--- a/extra_script.py
++++ b/extra_script.py
+@@@ -147,9 -176,10 +181,16 @@@ env.Append(LINKFLAGS=["-Wl,--defsym,%s=
+  
+  # Library code that is linked and never run, left out of the updater-layout
+  # classic boards, SquachWatch and the updater alike: three of the C library's
+++<<<<<<< HEAD
+ +# four printf engines, and the hotspot half of WiFi. See src/slim_link.cpp.
+ +if env.BoardConfig().get("build.mcu", "") == "esp32" and (_updater_layout() or _cyd40_bridge):
+ +    env.Append(BUILD_FLAGS=["-DSQW_SLIM_LINK=1"])
+++=======
++ # four printf engines, the hotspot half of WiFi, IPv6 and the phone apps'
++ # WiFi setup. See src/slim_link.cpp.
++ if env.BoardConfig().get("build.mcu", "") == "esp32" and _updater_layout():
++     env.Append(BUILD_FLAGS=["-DSQW_SLIM_LINK=1"] + ([] if os.environ.get("SQW_UPDATER", "").strip() == "1" else ["-DSQW_NEAR_TEXT=1"]))
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
+      env.Append(LINKFLAGS=["-Wl,--defsym,%s=%s" % p for p in [
+          ("_vfprintf_r", "sqw_vfprintf_r"), ("vfprintf", "sqw_vfprintf"),
+          ("_vfiprintf_r", "sqw_vfprintf_r"), ("vfiprintf", "sqw_vfprintf"),
 diff --cc include/batt_log.h
-index 06fbb4e,c318fea..0000000
+index 06fbb4e,92dff85..0000000
 --- a/include/batt_log.h
 +++ b/include/batt_log.h
-@@@ -9,7 -9,7 +9,11 @@@
+@@@ -9,8 -9,8 +9,13 @@@
   #include <stdint.h>
   
   // The boards with a cell and a way to read it (uiClearSetBatterySource).
 ++<<<<<<< HEAD
  +#if defined(CYD40) || defined(TWATCH_S3) || defined(E32R28T) || defined(WS_C5_35) || defined(MEOWKIT) || defined(WIO_TRACKER_L2_PRO) || \
+ +    defined(TDECK_PLUS) || defined(FREENOVE_S3_35) || defined(FREENOVE_S3) || defined(ZLX_ESP32_2) || defined(MARAUDER_V8) || \
 ++=======
 + #if defined(TWATCH_S3) || defined(CORES3) || (defined(CARDPUTER_ADV) && !defined(SQUACHSIM)) || defined(WS_S3_AMOLED175) || defined(M5TOUGH) || defined(WAVESHARE_C5) || defined(E32R28T) || defined(WS_C5_35) || defined(MEOWKIT) || defined(NMTECH28) || defined(WIO_TRACKER_L2_PRO) || \
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
-      defined(TDECK_PLUS) || defined(FREENOVE_S3_35) || defined(FREENOVE_S3) || defined(ZLX_ESP32_2) || defined(MARAUDER_V8) || \
++     defined(TDECK_PLUS) || defined(FREENOVE_S3_35) || defined(FREENOVE_S3) || defined(ZLX_ESP32_2) || defined(MARAUDER_V8) || defined(CYD40) || \
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
       (defined(TAB5) && !defined(CROWPANEL_P4))
   #define SQW_BATTERY 1
+  #elif !defined(SQW_BATTERY)
 diff --cc src/main.cpp
-index 62e26fc,337f9dc..0000000
+index 62e26fc,e514258..0000000
 --- a/src/main.cpp
 +++ b/src/main.cpp
-@@@ -3230,19 -3377,16 +3379,31 @@@ static TouchPoint pollTouch() 
+@@@ -3230,19 -3390,16 +3392,31 @@@ static TouchPoint pollTouch() 
   #endif
       TouchPoint tp = { false, 0, 0 };
       int16_t a, b;
@@ -600,11 +772,23 @@ index 62e26fc,337f9dc..0000000
 ++=======
 + #endif
 + #if SQW_TOUCH_CURSOR
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
       s_tpFromBall = !gotTouch;
       if (!gotTouch) return tdeckBallPoll();   // the trackball's cursor, off the glass
       tdeckBallTouched();
-@@@ -5851,10 -6249,9 +6279,16 @@@ static void restoreFrameBuffer() 
+@@@ -5174,8 -5579,6 +5602,11 @@@ static void leaveAlert() 
+              const Detection* d = engine.logAt(i);
+              if (d && d->type == lastAlertType && !memcmp(d->mac, s_alertMac, 6)) { uiSignalBreaking(*d, millis()); break; }
+          }
+++<<<<<<< HEAD
+ +#else
+ +    (void)story;
+++=======
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
+  #endif
+      alertHeldToast();
+  }
+@@@ -5851,10 -6297,9 +6328,16 @@@ static void restoreFrameBuffer() 
   #if SQW_FRAME_FORCE_INTERNAL
       heap_caps_malloc_extmem_enable(1u << 20);   // back into internal RAM, see setup()
   #endif
@@ -617,23 +801,23 @@ index 62e26fc,337f9dc..0000000
 +     bool back = frame.createSprite(tft.width(), tft.height());
 + #if defined(ESP32)
 +     if (!back) back = frame.createStretched(tft.width(), tft.height());
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
   #endif
   #if SQW_FRAME_FORCE_INTERNAL
       heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL);
-@@@ -6673,7 -7126,7 +7166,11 @@@ void boardBatteryLine(char* out, size_
+@@@ -6673,7 -7202,7 +7243,11 @@@ void boardBatteryLine(char* out, size_
   // The SYSTEM page's BATTERY row, from the AXP173 (meowkit_board.cpp).
   void boardBatteryLine(char* out, size_t n) { MeowKit::batteryLine(out, n); }
   #endif
 ++<<<<<<< HEAD
  +#if defined(CYD40) || defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(TDECK_PLUS) || defined(WIO_TRACKER_L2_PRO) || defined(E32R28T) || defined(ZLX_ESP32_2)
 ++=======
-+ #if defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(TDECK_PLUS) || defined(WIO_TRACKER_L2_PRO) || defined(E32R28T) || defined(ZLX_ESP32_2) || defined(WAVESHARE_C5) || (defined(CARDPUTER_ADV) && !defined(SQUACHSIM))   // SQUACHSIM: the Zero borrows the ADV's flag, not its cell
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
++ #if defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(TDECK_PLUS) || defined(WIO_TRACKER_L2_PRO) || defined(E32R28T) || defined(CYD40) || defined(ZLX_ESP32_2) || defined(WAVESHARE_C5) || (defined(CARDPUTER_ADV) && !defined(SQUACHSIM))   // SQUACHSIM: the Zero borrows the ADV's flag, not its cell
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
   // The Freenove S3's battery: a 1-cell LiPo on its JST, a TP4054 charging it
   // from USB, and a 200K/200K divider from the cell to GPIO9 (ADC1, so WiFi does
   // not take it away) -- GPIO8 on the 3.5", per Freenove's battery sketch. The
-@@@ -6683,7 -7139,9 +7183,13 @@@
+@@@ -6683,7 -7215,9 +7260,13 @@@
   #define BOARD_BAT_ADC 8
   #elif defined(TDECK_PLUS)
   #define BOARD_BAT_ADC 4
@@ -642,12 +826,12 @@ index 62e26fc,337f9dc..0000000
 ++=======
 + #elif defined(CARDPUTER_ADV)
 + #define BOARD_BAT_ADC 10
-+ #elif defined(E32R28T)
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
++ #elif defined(E32R28T) || defined(CYD40)   // the 4.0in's divider is on GPIO34 too (LCDWiki E32R40T spec)
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
   #define BOARD_BAT_ADC 34
   #elif defined(ZLX_ESP32_2)
   #define BOARD_BAT_ADC 1
-@@@ -8203,9 -9101,12 +9149,13 @@@ void setup() 
+@@@ -8203,9 -9217,12 +9266,13 @@@ void setup() 
   
   #if defined(CYD40)
       BoardAudio::begin();
@@ -661,7 +845,7 @@ index 62e26fc,337f9dc..0000000
   #if defined(MEOWKIT)
       // The bus is up now: select the panel and set it up again, so a clean
       // init is the first thing it hears (see MeowKit::panelSelect()).
-@@@ -10891,7 -11872,7 +11926,11 @@@ void loop() 
+@@@ -10891,7 -12088,7 +12143,11 @@@ void loop() 
           }, nullptr);
       }
   #endif
@@ -669,27 +853,43 @@ index 62e26fc,337f9dc..0000000
  +#if defined(CYD40) || defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(WIO_TRACKER_L2_PRO) || defined(ZLX_ESP32_2) || defined(TAB5_BATTERY)
 ++=======
 + #if defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(WIO_TRACKER_L2_PRO) || defined(ZLX_ESP32_2) || defined(NMTECH28) || defined(TAB5_BATTERY) || defined(WAVESHARE_C5)
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
       if (g_consoleBatt) { g_consoleBatt = false; boardBatteryPrintLog(); }
   #endif
   #if SQW_SPEAKER
+diff --cc src/ota_wifi.cpp
+index 3e59ac7,bec7ed8..0000000
+--- a/src/ota_wifi.cpp
++++ b/src/ota_wifi.cpp
+@@@ -1742,7 -1716,7 +1753,11 @@@ bool        moving()        { return re
+  #endif
+  void        install()       { if (s_state == State::READY) s_install = true; }
+  
+++<<<<<<< HEAD
+ +bool taskActive() { return s_task != nullptr; }
+++=======
++ bool idle() { return s_state == State::OFF && !s_task; }
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
+  bool canTryAgain() { return s_state == State::FAILED && !s_downloadStarted && !s_task; }
+  void tryAgain() {
+      if (!canTryAgain()) return;
 diff --cc src/ui_settings.cpp
-index 73c0c07,32b0b22..0000000
+index 73c0c07,a786b6b..0000000
 --- a/src/ui_settings.cpp
 +++ b/src/ui_settings.cpp
-@@@ -103,7 -105,7 +105,11 @@@ static uint8_t s_dexCaught = 0
+@@@ -103,7 -107,7 +107,11 @@@ static uint8_t s_dexCaught = 0
   // has turned off) are filtered out by visibleRows() below rather than
   // removed here, so their SettingsRow values stay stable regardless of
   // which mode is active.
 ++<<<<<<< HEAD
  +#if defined(CYD40) || defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(MARAUDER_V8) || defined(TDECK_PLUS) || defined(WIO_TRACKER_L2_PRO) || defined(MEOWKIT) || defined(ZLX_ESP32_2) || (defined(TAB5) && !defined(CROWPANEL_P4))
 ++=======
-+ #if defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(MARAUDER_V8) || defined(TDECK_PLUS) || defined(WIO_TRACKER_L2_PRO) || defined(MEOWKIT) || defined(ZLX_ESP32_2) || defined(WS_S3_AMOLED175) || defined(CORES3) || (defined(CARDPUTER_ADV) && !defined(SQUACHSIM)) || defined(NMTECH28) || defined(WAVESHARE_C5) || (defined(TAB5) && !defined(CROWPANEL_P4))
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
++ #if defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(MARAUDER_V8) || defined(TDECK_PLUS) || defined(WIO_TRACKER_L2_PRO) || defined(MEOWKIT) || defined(ZLX_ESP32_2) || defined(CYD40) || defined(WS_S3_AMOLED175) || defined(CORES3) || (defined(CARDPUTER_ADV) && !defined(SQUACHSIM)) || defined(NMTECH28) || defined(WAVESHARE_C5) || (defined(TAB5) && !defined(CROWPANEL_P4))
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
   void boardBatteryLine(char* out, size_t n);    // main.cpp: the divider on GPIO9
   #endif
   #if defined(TWATCH_S3)
-@@@ -112,7 -114,7 +118,11 @@@ uint8_t twatchGpsState()
+@@@ -112,7 -116,7 +120,11 @@@ uint8_t twatchGpsState()
   int  twatchChipC();                            // main.cpp: the chip's temperature, cached
   #endif
   
@@ -697,19 +897,19 @@ index 73c0c07,32b0b22..0000000
  +#if defined(CYD40) || defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(MARAUDER_V8) || defined(TDECK_PLUS) || defined(WIO_TRACKER_L2_PRO) || defined(MEOWKIT) || defined(WS_C5_35) || defined(ZLX_ESP32_2) || (defined(TAB5) && !defined(CROWPANEL_P4))
 ++=======
 + #if defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(MARAUDER_V8) || defined(TDECK_PLUS) || defined(WIO_TRACKER_L2_PRO) || defined(MEOWKIT) || defined(NMTECH28) || defined(WS_C5_35) || defined(WAVESHARE_C5) || defined(CORES3) || (defined(CARDPUTER_ADV) && !defined(SQUACHSIM)) || defined(WS_S3_AMOLED175) || defined(ZLX_ESP32_2) || (defined(TAB5) && !defined(CROWPANEL_P4))
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
   #define BATTERY_ROW 1       // BOARD BATTERY is a page of its own on these
   #else
   #define BATTERY_ROW 0
-@@@ -2057,7 -2062,7 +2083,11 @@@ static void rowContent(SettingsRow r, c
+@@@ -2057,7 -2071,7 +2092,11 @@@ static void rowContent(SettingsRow r, c
               snprintf(valBuf, valBufN, "%u", (unsigned)(IgnoreList::count() + IgnoreList::snoozeCount()));
               value = valBuf;
               break;
 ++<<<<<<< HEAD
  +#if defined(CYD40) || defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(MARAUDER_V8) || defined(TDECK_PLUS) || defined(WIO_TRACKER_L2_PRO) || defined(MEOWKIT) || defined(ZLX_ESP32_2) || (defined(TAB5) && !defined(CROWPANEL_P4))
 ++=======
-+ #if defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(MARAUDER_V8) || defined(TDECK_PLUS) || defined(WIO_TRACKER_L2_PRO) || defined(MEOWKIT) || defined(ZLX_ESP32_2) || defined(WS_S3_AMOLED175) || defined(CORES3) || (defined(CARDPUTER_ADV) && !defined(SQUACHSIM)) || defined(WAVESHARE_C5) || defined(NMTECH28) || (defined(TAB5) && !defined(CROWPANEL_P4))
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
++ #if defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(MARAUDER_V8) || defined(TDECK_PLUS) || defined(WIO_TRACKER_L2_PRO) || defined(MEOWKIT) || defined(ZLX_ESP32_2) || defined(CYD40) || defined(WS_S3_AMOLED175) || defined(CORES3) || (defined(CARDPUTER_ADV) && !defined(SQUACHSIM)) || defined(WAVESHARE_C5) || defined(NMTECH28) || (defined(TAB5) && !defined(CROWPANEL_P4))
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
           case SettingsRow::BOARD_BATTERY:
               label = "BATTERY"; boardBatteryLine(valBuf, valBufN); value = valBuf;
               break;
@@ -750,7 +950,7 @@ index 510d813,595284e..0000000
 +   .help-box li{margin:0 0 8px;font-size:0.9rem;line-height:1.4}
 +   .help-box li strong{color:var(--cyan)}
 +   .wigle-panel{border:1px solid rgba(0,255,245,0.3);border-radius:8px;padding:10px 12px;margin-top:4px}
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
     .wigle-panel label{display:grid;gap:2px;font-family:'VT323', monospace;font-size:1rem;color:var(--vapor-blue);letter-spacing:.03em}
     .wigle-panel input[type=text],.wigle-panel input[type=password]{font-family:'VT323', monospace;font-size:1rem;background:rgba(0,0,0,0.35);color:var(--cyan);border:1px solid rgba(0,255,245,0.4);border-radius:5px;padding:4px 8px;min-width:0}
     .wigle-panel .wigle-check{display:flex;align-items:center;gap:8px}
@@ -767,7 +967,7 @@ index 510d813,595284e..0000000
 +       <a class="donate" href="https://ko-fi.com/squach" target="_blank" rel="noopener"><span class="heart" aria-hidden="true">&#9829;</span> IT'S FREE. BUY SQUACHY A COFFEE?</a>
 +     </div>
 + 
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
       <section class="step" id="step3Sec" aria-labelledby="step3">
         <h3 class="step-title" id="step3"><span class="step-num">3</span> AFTER INSTALLING</h3>
  -      <p class="tools-for" id="toolsFor"></p>
@@ -795,7 +995,7 @@ index 510d813,595284e..0000000
 +       if (!/-next$/.test(e || '')) return '';
 +       var b = e.slice(0, -5);
 +       return b === 'cyd-std' ? 'cyd' : b === 'cyd' ? 'cyd-fast' : b;
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
       };
       var box = document.getElementById('wild');
       var countEl = document.getElementById('wildCount');
@@ -836,7 +1036,7 @@ index 510d813,595284e..0000000
 +     var tf = document.getElementById('toolsFor');
 +     if (tf) tf.textContent = any ? ('The tools that fit the ' + name + '.') : '';
 +   }
-++>>>>>>> ef2d1b4a415c5e048df3308babbe81e585435a7f
+++>>>>>>> 915b0259bff9b15a1af43556c349283b649c46d8
     function envOf(path) { var m = (path || '').match(/manifest-(?:lab-)?([a-z0-9-]+)\.json$/); return m ? m[1] : ''; }
     function norm(t) { return String(t || '').toLowerCase().replace(/[“”″"]/g, ''); }
     function compact(t) { return t.replace(/[\s\-_]/g, ''); }

@@ -1,6 +1,6 @@
 # CYD40 upstream sync: review required
 
-Blocked input: 4bef0810504437c9ffed7bfdc90c1a7c85bb5429 / ef2d1b4a415c5e048df3308babbe81e585435a7f
+Blocked input: 4bef0810504437c9ffed7bfdc90c1a7c85bb5429 / 915b0259bff9b15a1af43556c349283b649c46d8
 
 Reason: Source merge conflicts
 
@@ -10,11 +10,13 @@ Resolve the listed paths in a staging branch, build both variants, verify OTA la
 Affected paths:
 ~~~
 README.md
+extra_script.py
 include/batt_log.h
 src/main.cpp
+src/ota_wifi.cpp
 src/ui_settings.cpp
 web-flasher/index.html
 ~~~
 
-Conflict report: https://github.com/mjwgeek/SquachWatch-CYD-4.0/actions/runs/52823903422
+Conflict report: https://github.com/mjwgeek/SquachWatch-CYD-4.0/actions/runs/52914903158
 The schedule retries when either input changes. Manual dispatch retries immediately.
